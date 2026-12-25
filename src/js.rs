@@ -424,6 +424,11 @@ impl World {
         self.drain();
     }
 
+    /// Milliseconds of page time until a one-off timer that was not waited for.
+    pub fn later(&self) -> Option<f64> {
+        self.call("later", |_, f| f.call::<_, f64>(())).ok().filter(|&ms| ms > 0.0 && ms <= 60_000.0)
+    }
+
     pub fn click(&self, id: Id) -> Result<(), String> {
         self.call("click", |_, f| f.call((id,)))
     }

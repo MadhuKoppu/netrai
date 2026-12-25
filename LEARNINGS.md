@@ -20,6 +20,8 @@ One trap: code that loops until `Date.now()` moves would hang, so every reading 
 
 Recording responses is not enough to replay a page. Scripts also read the clock, `Math.random()` and `crypto`, and responses arrive in a different order each run. A replay fixes all four. Leave one out and the output usually matches, which is worse than never matching.
 
+It paid for itself at once. The first broken real page was recorded once and debugged from the tape, with no further load on the site.
+
 ## 4. Tell an agent what changed, not what is there
 
 After a click, a full snapshot costs a lot of tokens and hides the news. A line diff of the snapshot is short and answers the question the agent has. It only works if element numbers never change while the page is open, and if each control has a line to itself.
@@ -35,6 +37,9 @@ A 429 with an empty body, a sign-in form and a "checking your browser" page all 
 - React shadows `value` on each input to track changes. Typing has to call the setter on the prototype, or React ignores the event.
 - React and jQuery both listen high in the tree. Marking every element with a click listener as a control floods the snapshot, so only leaf-like ones count.
 - Old pages use an element's `id` as a global variable. It is ugly and in the standard, and pages break without it.
+
+- Sanitizers remove nodes while iterating. A `NodeIterator` that loses its place then leaves the rest unsanitized: DOMPurify kept an `onerror` attribute until this was fixed.
+- A property on the wrong prototype is a real bug. `nodeName` lived on `Element` instead of `Node`, and that alone blanked every Greenhouse job page.
 
 ## 7. Borrow checking moved to run time bites at the edges
 

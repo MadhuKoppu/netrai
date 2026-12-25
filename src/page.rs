@@ -287,6 +287,10 @@ impl Tab {
         Ok(proof::check(&self.world()?.host.borrow().dom, quote))
     }
 
+    pub fn later(&self) -> Option<f64> {
+        self.world.as_ref()?.later()
+    }
+
     pub fn receipt(&self) -> Option<&Receipt> {
         self.receipt.as_ref()
     }

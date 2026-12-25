@@ -405,7 +405,7 @@ const replaceAll = (el, act) => {
 
 class Node extends EventTarget {
   get nodeType() { return h.type(ID(this)); }
-  get nodeName() { return { 3: '#text', 8: '#comment', 9: '#document', 11: '#document-fragment' }[this.nodeType]; }
+  get nodeName() { return { 1: this.tagName, 3: '#text', 8: '#comment', 9: '#document', 10: 'html', 11: '#document-fragment' }[this.nodeType]; }
   get nodeValue() { return null; }
   set nodeValue(_) {}
   get ownerDocument() { return this === document ? null : document; }
@@ -506,7 +506,7 @@ class Text extends CharacterData {
   splitText(i) { const t = document.createTextNode(this.data.slice(i)); this.data = this.data.slice(0, i); if (this.parentNode) insert(this.parentNode, t, this.nextSibling); return t; }
 }
 class Comment extends CharacterData { constructor(s = '') { super(); return wrap(h.createComment(String(s))); } }
-class DocumentType extends Node { get name() { return 'html'; } get nodeName() { return 'html'; } get publicId() { return ''; } get systemId() { return ''; } }
+class DocumentType extends Node { get name() { return 'html'; } get publicId() { return ''; } get systemId() { return ''; } }
 define(DocumentType.prototype, ChildNode);
 class DocumentFragment extends Node {
   constructor() { super(); if (new.target === DocumentFragment) return wrap(h.createFragment()); }
@@ -575,8 +575,9 @@ class DOMRect {
   toJSON() { return { ...this }; }
 }
 
-const LAZY = Symbol();
-const lazy = (o, k, make) => { const m = o[LAZY] || (Object.defineProperty(o, LAZY, { value: {} }), o[LAZY]); return m[k] || (m[k] = make()); };
+// Kept off the object itself: `o` may be a page's Proxy around an element.
+const made = new WeakMap();
+const lazy = (o, k, make) => { let m = made.get(o); if (!m) made.set(o, m = {}); return m[k] || (m[k] = make()); };
 class Attr { constructor(el, name) { this.ownerElement = el; this.name = this.localName = this.nodeName = name; } get value() { return this.ownerElement ? this.ownerElement.getAttribute(this.name) || '' : this.v || ''; } set value(v) { if (this.ownerElement) this.ownerElement.setAttribute(this.name, v); else this.v = v; } get nodeValue() { return this.value; } get specified() { return true; } get namespaceURI() { return null; } }
 
 class Element extends Node {
@@ -584,7 +585,6 @@ class Element extends Node {
   get namespaceURI() { return h.ns(ID(this)); }
   get prefix() { return null; }
   get tagName() { return this.namespaceURI === HTML ? this.localName.toUpperCase() : this.localName; }
-  get nodeName() { return this.tagName; }
   getAttribute(k) { const v = h.getAttr(ID(this), this.attrName(k)); return v === undefined ? null : v; }
   attrName(k) { k = String(k); return h.ns(ID(this)) === HTML ? k.toLowerCase() : k; }
   setAttribute(k, v) {
@@ -653,7 +653,7 @@ class Element extends Node {
     lazy(this, 'shadow', () => root);
     return root;
   }
-  get shadowRoot() { const r = this[LAZY] && this[LAZY].shadow; return r && r.mode === 'open' ? r : null; }
+  get shadowRoot() { const r = made.get(this)?.shadow; return r && r.mode === 'open' ? r : null; }
   getBoundingClientRect() { return box(this); }
   getClientRects() { const b = box(this); return b.width ? [b] : []; }
   checkVisibility() { return box(this).width > 0; }
@@ -804,9 +804,9 @@ const control = {
   get form() { const f = this.getAttribute('form'); return f ? document.getElementById(f) : this.closest('form'); },
   get labels() { const id = this.id; return fixed(Array.from(document.querySelectorAll('label')).filter((l) => l.contains(this) || (id && l.htmlFor === id))); },
   get willValidate() { return !this.disabled; },
-  get validity() { const valueMissing = this.required && !(this.type === 'checkbox' || this.type === 'radio' ? this.checked : this.value); return { valid: !valueMissing && !this[LAZY]?.error, valueMissing, customError: !!this[LAZY]?.error }; },
-  get validationMessage() { return this[LAZY]?.error || (this.validity.valueMissing ? 'Please fill out this field.' : ''); },
-  setCustomValidity(m) { lazy(this, 'form', () => ({})); this[LAZY].error = m; },
+  get validity() { const valueMissing = this.required && !(this.type === 'checkbox' || this.type === 'radio' ? this.checked : this.value); return { valid: !valueMissing && !made.get(this)?.error, valueMissing, customError: !!made.get(this)?.error }; },
+  get validationMessage() { return made.get(this)?.error || (this.validity.valueMissing ? 'Please fill out this field.' : ''); },
+  setCustomValidity(m) { lazy(this, 'form', () => ({})); made.get(this).error = m; },
   checkValidity() { const ok = this.disabled || this.validity.valid; if (!ok) this.dispatchEvent(new Event('invalid', { cancelable: true })); return ok; },
   reportValidity() { return this.checkValidity(); },
 };
@@ -851,7 +851,7 @@ element('HTMLOptionElement', 'option', 'b:disabled b:defaultSelected:selected s:
 element('HTMLOptGroupElement', 'optgroup', 'b:disabled s:label');
 element('HTMLFieldSetElement', 'fieldset', 'b:disabled s:name'); element('HTMLLegendElement', 'legend');
 element('HTMLOutputElement', 'output', 's:name', { get value() { return this.textContent; }, set value(v) { this.textContent = v; } });
-[input, area].forEach((C) => { define(C.prototype, textual); ['selectionStart', 'selectionEnd'].forEach((k) => Object.defineProperty(C.prototype, k, { configurable: true, get() { return this[LAZY]?.[k] ?? this.value.length; }, set(v) { lazy(this, 'sel', () => ({})); this[LAZY][k] = v; } })); });
+[input, area].forEach((C) => { define(C.prototype, textual); ['selectionStart', 'selectionEnd'].forEach((k) => Object.defineProperty(C.prototype, k, { configurable: true, get() { return made.get(this)?.[k] ?? this.value.length; }, set(v) { lazy(this, 'sel', () => ({})); made.get(this)[k] = v; } })); });
 [input, area, button, select, TAGS.output, TAGS.fieldset].forEach((C) => define(C.prototype, control));
 const check = (el, on) => {
   if (on && el.type === 'radio' && el.name) {
@@ -949,7 +949,7 @@ class Document extends Node {
   get images() { return live(() => h.queryAll(0, 'img')); } get links() { return live(() => h.queryAll(0, 'a[href]')); }
   get styleSheets() { return []; } get all() { return live(() => h.queryAll(0, '*')); }
   get scrollingElement() { return this.documentElement; }
-  get implementation() { return { createHTMLDocument: (t = '') => new DOMParser().parseFromString(`<title>${t}</title>`, 'text/html'), hasFeature: () => true }; }
+  get implementation() { return { createHTMLDocument: (t = '') => new DOMParser().parseFromString(`<title>${t}</title>`, 'text/html'), createDocument: (_, name) => { const d = new DOMParser().parseFromString('', 'text/html'); if (name) d.documentElement.replaceWith(document.createElement(name)); return d; }, createDocumentType: () => document.doctype, hasFeature: () => true }; }
   createElement(tag, o) {
     tag = String(tag);
     if (!/^[A-Za-z_][^\s>/]*$/.test(tag)) throw new DOMException(`'${tag}' is not a valid name.`, 'InvalidCharacterError');
@@ -968,7 +968,7 @@ class Document extends Node {
   createEvent(kind) { const C = G[{ Events: 'Event', HTMLEvents: 'Event', MouseEvents: 'MouseEvent', UIEvents: 'UIEvent' }[kind] || kind] || Event; return new C(''); }
   createRange() { return new Range(); }
   createTreeWalker(root, what = 0xffffffff, filter = null) { return new TreeWalker(root, what, filter); }
-  createNodeIterator(root, what, filter) { return new TreeWalker(root, what, filter); }
+  createNodeIterator(root, what, filter) { return new NodeIterator(root, what, filter); }
   getElementById(i) { return i === '' || i == null ? null : wrap(h.byId(ID(this), String(i))); }
   getElementsByName(n) { return live(() => h.queryAll(0, `[name="${String(n).replace(/["\\]/g, '\\$&')}"]`), NodeList); }
   importNode(n, deep) { return n.cloneNode(deep); }
@@ -994,7 +994,7 @@ Document.prototype.fonts = Object.assign(new EventTarget(), { ready: Promise.res
 let ready = 'loading';
 
 class TreeWalker {
-  constructor(root, what, filter) { this.root = this.currentNode = root; this.whatToShow = what; this.filter = filter; }
+  constructor(root, what, filter) { this.root = this.currentNode = root; this.whatToShow = what ?? 0xffffffff; this.filter = filter; }
   accepts(n) {
     if (!(this.whatToShow & (1 << (n.nodeType - 1)))) return 3;
     const f = this.filter; return !f ? 1 : typeof f === 'function' ? f(n) : f.acceptNode(n);
@@ -1014,6 +1014,29 @@ class TreeWalker {
   parentNode() { const p = this.currentNode !== this.root && this.currentNode.parentNode; return p ? this.currentNode = p : null; }
   firstChild() { for (let n = this.currentNode.firstChild; n; n = n.nextSibling) if (this.accepts(n) === 1) return this.currentNode = n; return null; }
   nextSibling() { for (let n = this.currentNode.nextSibling; n; n = n.nextSibling) if (this.accepts(n) === 1) return this.currentNode = n; return null; }
+}
+// Unlike a walker, an iterator keeps its place when the page removes the node it is on:
+// sanitizers do that, and would otherwise stop halfway.
+class NodeIterator {
+  constructor(root, what, filter) { this.root = root; this.walker = new TreeWalker(root, what, filter); this.whatToShow = this.walker.whatToShow; this.filter = filter; this.seen = []; this.at = 0; }
+  get referenceNode() { return this.seen[this.at - 1] || this.root; }
+  nextNode() {
+    const inside = (n) => this.root.contains(n);
+    if (this.at < this.seen.length && inside(this.seen[this.at])) return this.seen[this.at++];
+    this.seen.length = this.at;
+    let n;
+    if (!this.seen.length) n = this.walker.accepts(this.root) === 1 ? this.root : this.walker.nextNode();
+    else {
+      while (this.seen.length && !inside(this.seen.at(-1))) this.seen.pop();
+      this.walker.currentNode = this.seen.at(-1) || this.root;
+      n = this.walker.nextNode();
+    }
+    if (n) this.seen.push(n);
+    this.at = this.seen.length;
+    return n;
+  }
+  previousNode() { return this.at > 0 ? this.seen[--this.at] : null; }
+  detach() {}
 }
 class Range {
   constructor() { this.startContainer = this.endContainer = document; this.startOffset = this.endOffset = 0; this.collapsed = true; this.commonAncestorContainer = document; }
@@ -1037,7 +1060,8 @@ class DOMParser {
 }
 class XMLSerializer { serializeToString(n) { return h.outer(ID(n)); } }
 
-expose({ Node, NodeList, HTMLCollection, MutationObserver, CharacterData, Text, Comment, DocumentType, DocumentFragment, ShadowRoot, DOMTokenList, CSSStyleDeclaration, CSSStyleSheet, Attr, Element, HTMLElement, SVGElement, SVGSVGElement: SVGElement, HTMLUnknownElement, Document, HTMLDocument, TreeWalker, Range, DOMParser, XMLSerializer, DOMRect, DOMRectReadOnly: DOMRect,
+class SVGAnimatedString { get [Symbol.toStringTag]() { return 'SVGAnimatedString'; } }
+expose({ SVGAnimatedString, Node, NodeList, HTMLCollection, MutationObserver, CharacterData, Text, Comment, DocumentType, DocumentFragment, ShadowRoot, DOMTokenList, CSSStyleDeclaration, CSSStyleSheet, Attr, Element, HTMLElement, SVGElement, SVGSVGElement: SVGElement, HTMLUnknownElement, Document, HTMLDocument, TreeWalker, NodeIterator, Range, DOMParser, XMLSerializer, DOMRect, DOMRectReadOnly: DOMRect,
   NodeFilter: { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128 } });
 expose({ document: wrap(0) });
 const document = G.document;
@@ -1425,7 +1449,7 @@ PerformanceObserver.supportedEntryTypes = [];
 const performance = Object.assign(new EventTarget(), { timeOrigin: origin0, now: () => h.now() - origin0, mark: (name) => ({ name, startTime: h.now() - origin0 }), measure: (name) => ({ name, duration: 0 }), clearMarks() {}, clearMeasures() {}, getEntries: () => [], getEntriesByType: () => [], getEntriesByName: () => [], toJSON: () => ({}), timing: { navigationStart: origin0 }, navigation: { type: 0 } });
 const print = (v, depth = 0) => {
   if (typeof v === 'string') return depth ? JSON.stringify(v) : v;
-  if (v instanceof Error) return `${v.name}: ${v.message}`;
+  if (v instanceof Error) return `${v.name}: ${v.message}${String(v.stack || '').split('\n').slice(0, 4).map((l) => '\n' + l).join('').trimEnd()}`;
   if (v instanceof Node) return v.nodeType === 1 ? h.outer(ID(v)).slice(0, 300) : v.nodeName;
   if (typeof v === 'function') return `[function ${v.name}]`;
   if (v && typeof v === 'object') { try { return JSON.stringify(v).slice(0, 2000); } catch (_) { return String(v); } }
@@ -1468,16 +1492,53 @@ if (typeof Intl === 'undefined') {
     return (n < 0 ? '-' : '') + (o.style === 'currency' ? sign : '') + s + (o.style === 'percent' ? '%' : '');
   };
   const make = (f) => { const C = function (l, o) { const self = { ...base, format: (v, w) => f(v, o || {}, w), formatToParts: (v) => [{ type: 'literal', value: f(v, o || {}) }] }; return self; }; C.supportedLocalesOf = () => ['en-US']; return C; };
-  const day = (v) => { const d = v === undefined ? new Date() : new Date(v); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`; };
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const pad = (n, how) => how === '2-digit' ? String(n % 100).padStart(2, '0') : String(n);
+  // American English in UTC, as [type, text] pairs.
+  const dateParts = (v, o, fallback = 'date') => {
+    const d = v === undefined ? new Date() : new Date(v);
+    if (isNaN(d)) throw new RangeError('Invalid time value');
+    const styles = { full: { weekday: 'long', month: 'long' }, long: { month: 'long' }, medium: { month: 'short' }, short: { month: 'numeric', year: '2-digit' } };
+    if (o.dateStyle) o = { ...o, year: 'numeric', day: 'numeric', ...styles[o.dateStyle] };
+    if (o.timeStyle) o = { ...o, hour: 'numeric', minute: '2-digit', second: o.timeStyle === 'short' ? undefined : '2-digit', timeZoneName: /full|long/.test(o.timeStyle) ? 'short' : undefined };
+    if (!['weekday', 'year', 'month', 'day', 'hour', 'minute', 'second'].some((k) => o[k])) {
+      if (fallback !== 'time') o = { ...o, year: 'numeric', month: 'numeric', day: 'numeric' };
+      if (fallback !== 'date') o = { ...o, hour: 'numeric', minute: '2-digit', second: '2-digit' };
+    }
+    const out = [], lit = (s) => out.length && out.push(['literal', s]);
+    const words = /long|short|narrow/.test(o.month), cut = (s, how) => how === 'long' ? s : s.slice(0, how === 'narrow' ? 1 : 3);
+    if (o.weekday) out.push(['weekday', cut(WEEKDAYS[d.getUTCDay()], o.weekday)]);
+    if (o.month) { lit(', '); out.push(['month', words ? cut(MONTHS[d.getUTCMonth()], o.month) : pad(d.getUTCMonth() + 1, o.month)]); }
+    if (o.day) { lit(o.month ? words ? ' ' : '/' : ' '); out.push(['day', pad(d.getUTCDate(), o.day)]); }
+    if (o.year) { lit(!words ? '/' : o.day ? ', ' : ' '); out.push(['year', pad(d.getUTCFullYear(), o.year)]); }
+    if (o.hour || o.minute || o.second) {
+      const h24 = o.hour12 === false || o.hourCycle === 'h23', hours = d.getUTCHours();
+      lit(', ');
+      if (o.hour) out.push(['hour', pad(h24 ? hours : hours % 12 || 12, h24 ? '2-digit' : o.hour)]);
+      if (o.minute) { if (o.hour) lit(':'); out.push(['minute', pad(d.getUTCMinutes(), '2-digit')]); }
+      if (o.second) { if (o.hour || o.minute) lit(':'); out.push(['second', pad(d.getUTCSeconds(), '2-digit')]); }
+      if (o.hour && !h24) { lit(' '); out.push(['dayPeriod', hours < 12 ? 'AM' : 'PM']); }
+      if (o.timeZoneName) { lit(' '); out.push(['timeZoneName', 'UTC']); }
+    }
+    return out;
+  };
+  const date = (v, o, fallback) => dateParts(v, o || {}, fallback).map((p) => p[1]).join('');
+  const DateTimeFormat = function (l, o = {}) {
+    return { resolvedOptions: () => ({ ...base.resolvedOptions(), calendar: 'gregory', numberingSystem: 'latn', ...o, timeZone: 'UTC' }), format: (v) => date(v, o),
+      formatToParts: (v) => dateParts(v, o).map(([type, value]) => ({ type, value })), formatRange: (a, b) => `${date(a, o)} – ${date(b, o)}` };
+  };
+  DateTimeFormat.supportedLocalesOf = () => ['en-US'];
   const compare = (a, b) => { const x = String(a).toLowerCase(), y = String(b).toLowerCase(); return x < y ? -1 : x > y ? 1 : a < b ? 1 : a > b ? -1 : 0; };
   expose({ Intl: {
-    NumberFormat: make((v, o) => group(Number(v), o)), DateTimeFormat: make(day),
+    NumberFormat: make((v, o) => group(Number(v), o)), DateTimeFormat,
     RelativeTimeFormat: make((v, _, u) => v < 0 ? `${-v} ${String(u).replace(/s$/, '')}${v === -1 ? '' : 's'} ago` : `in ${v} ${String(u).replace(/s$/, '')}${v === 1 ? '' : 's'}`),
     ListFormat: make((v) => [...v].join(', ')),
     PluralRules: function () { return { ...base, select: (n) => n === 1 ? 'one' : 'other' }; },
     Collator: function () { return { ...base, compare }; },
   } });
   define(Number.prototype, { toLocaleString(_, o) { return group(Number(this), o); } });
+  define(Date.prototype, { toLocaleDateString(_, o) { return date(this, o); }, toLocaleTimeString(_, o) { return date(this, o, 'time'); }, toLocaleString(_, o) { return date(this, o, 'both'); } });
 }
 const windowProto = Object.create(EventTarget.prototype);
 define(windowProto, { constructor: function Window() {} });
@@ -1519,6 +1580,7 @@ return {
   styles() { document.querySelectorAll('link').forEach(loadSheet); },
   tick() { const t = due(); if (!t || t.at > h.peek()) return false; if (t.every) t.at = h.peek() + t.every; else timers.delete(t.id); guard(t.fn, G, ...t.args); return true; },
   next() { const t = due(); return t ? t.at : -1; },
+  later() { const t = [...timers.values()].filter((t) => !t.every).map((t) => t.at - h.peek()); return t.length ? Math.min(...t) : -1; },
   fetched(id, r, err) { const p = inflight.get(id); if (!p) return; inflight.delete(id); if (r) p.resolve(r); else p.reject(new Error(err)); },
   run(id, code, url) { evalIn(wrap(id), code, url); },
   loaded(id, ok) { wrap(id).dispatchEvent(new Event(ok ? 'load' : 'error')); },

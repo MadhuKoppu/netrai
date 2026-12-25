@@ -75,13 +75,15 @@ impl Server {
                 let mut t = Tab::new(self.net.clone(), Limits { timeout: self.timeout, settle: self.settle });
                 t.open(text("url")?)?;
                 let s = clip(t.snapshot(), args);
+                let later = t.later();
                 self.latest += 1;
                 self.pages.insert(self.latest, t);
                 // Each page holds a JavaScript heap, so old ones give way.
                 if self.pages.len() > MAX_PAGES {
                     self.pages.pop_first();
                 }
-                Ok(format!("page number: {}\n{s}", self.latest))
+                let more = later.map_or(String::new(), |ms| format!("a timer on this page is due in {:.0} s; use wait if something is missing\n", (ms / 1000.0).ceil()));
+                Ok(format!("page number: {}\n{more}{s}", self.latest))
             }
             "job" => {
                 let mut t = Tab::new(self.net.clone(), Limits { timeout: self.timeout, settle: self.settle });

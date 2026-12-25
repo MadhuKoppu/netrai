@@ -48,6 +48,8 @@ pub fn read(tab: &Tab) -> Result<Job, String> {
     if outcome == Outcome::NotFound {
         j.outcome = "closed".into();
         j.evidence.insert("outcome", format!("HTTP {}", tab.status()));
+    } else if outcome == Outcome::Empty && j.outcome == "ok" && !j.description.is_empty() {
+        // The page shows nothing, but its structured data has the posting.
     } else if !matches!(outcome, Outcome::Ok) && j.outcome != "closed" && !(outcome == Outcome::Timeout && j.outcome == "ok") {
         j.outcome = outcome.name().into();
     }
@@ -80,9 +82,18 @@ fn extract_job(d: &Dom, url: &Url, seen: &[Exchange], now_ms: u64) -> Job {
         j.evidence.insert("company", format!("site name: {s}"));
         j.company = s;
     }
+    if j.company.is_empty() && let Some((_, c)) = extract::title(d).rsplit_once(" at ") {
+        let c = c.split(['|', '–']).next().unwrap_or("").trim();
+        j.evidence.insert("company", format!("page title: {}", extract::title(d)));
+        j.company = c.into();
+    }
+    if j.location.is_empty() && let Some(l) = labelled(d, "location") {
+        j.evidence.insert("location", l.clone());
+        j.location = l;
+    }
     if j.description.is_empty() {
         j.evidence.insert("description", "visible page text".into());
-        j.description = text.trim().to_string();
+        j.description = posting_text(&text, &j.title);
     }
     if j.salary.is_empty() && let Some(l) = j.description.lines().chain(lines.iter().copied()).find(|l| pay_line(l)) {
         j.salary = l.trim_start_matches(['-', ' ']).chars().take(300).collect();
@@ -172,7 +183,9 @@ fn structured(j: &mut Job, p: &Value) {
     j.company = html_text(&text_of(&p["hiringOrganization"]));
     j.employment = text_of(&p["employmentType"]);
     j.posted = text_of(&p["datePosted"]);
-    j.external_id = text_of(&p["identifier"]);
+    // Some sites put only the company's name here.
+    let id = if p["identifier"].is_object() { &p["identifier"]["value"] } else { &p["identifier"] };
+    j.external_id = text_of(id);
     j.description = html_text(p["description"].as_str().unwrap_or(""));
     let one = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]) };
     let places: Vec<String> = one(&p["jobLocation"])
@@ -229,6 +242,25 @@ fn html_text(s: &str) -> String {
 fn visible(d: &Dom, tag: &str) -> Option<String> {
     let hit = d.descendants(DOC).into_iter().find(|&n| d.tag(n) == tag && !crate::style::is_hidden(d, n) && !d.text(n).trim().is_empty());
     hit.map(|n| extract::squash(&extract::inner_text(d, n)))
+}
+
+/// The posting itself: from below its title down to where the application form begins.
+fn posting_text(text: &str, title: &str) -> String {
+    const AFTER: &[&str] = &["apply for this job", "apply for this position", "submit your application", "create a job alert", "similar jobs", "voluntary self-identification"];
+    let lines: Vec<&str> = text.trim().lines().collect();
+    let from = lines.iter().take(40).position(|l| l.trim() == title).map_or(0, |i| i + 1);
+    // Skipped near the top, where the same words are only a link to the form.
+    let to = (from + 8..lines.len()).find(|&i| AFTER.contains(&lines[i].trim().to_lowercase().as_str())).unwrap_or(lines.len());
+    lines[from.min(to)..to].join("\n").trim().to_string()
+}
+
+/// Short text of the first element whose class or test id names `what`.
+fn labelled(d: &Dom, what: &str) -> Option<String> {
+    let named = |n: Id| ["class", "data-automation-id", "data-testid", "itemprop"].iter().any(|k| d.attr(n, k).is_some_and(|v| v.split([' ', '_', '-']).any(|w| w.eq_ignore_ascii_case(what))));
+    let order = d.descendants(DOC);
+    let from = order.iter().position(|&n| d.tag(n) == "h1").unwrap_or(0);
+    let near = order[from..].iter().copied().filter(|&n| named(n) && !crate::style::is_hidden(d, n));
+    near.map(|n| extract::squash(&extract::inner_text(d, n))).find(|t| !t.is_empty() && t.len() < 160)
 }
 
 fn meta(d: &Dom, name: &str) -> Option<String> {

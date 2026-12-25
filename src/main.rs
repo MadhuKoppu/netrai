@@ -131,6 +131,10 @@ fn report(t: &mut Tab, start: Instant, f: Format, main: bool, network: bool) -> 
         "outcome": t.outcome(), "url": t.url()?, "title": t.title()?, "receipt": t.receipt(), "warnings": t.warnings(),
         "elapsed_ms": start.elapsed().as_millis() as u64, "console": t.log(), "content": content,
     });
+    if let Some(ms) = t.later() {
+        // More of the page may be waiting behind this; --settle reaches it.
+        v["next_timer_ms"] = json!(ms.ceil() as u64);
+    }
     if network {
         v["network"] = json!(t.exchanges());
     }
