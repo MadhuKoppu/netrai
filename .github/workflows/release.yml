@@ -3,38 +3,139 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
+defaults:
+  run:
+    shell: bash
 jobs:
   create:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v7
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: gh release create "$GITHUB_REF_NAME" --draft --generate-notes
+
   build:
     needs: create
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       matrix:
         include:
           - { os: ubuntu-22.04, name: linux-x64 }
           - { os: ubuntu-22.04-arm, name: linux-arm64 }
-          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-15, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
           - { os: windows-latest, name: windows-x64, ext: .exe }
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    env:
+      FILE: netrai-${{ matrix.name }}${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked
-      - run: |
-          file="netrai-${{ matrix.name }}${{ matrix.ext }}"
-          cp "target/release/netrai${{ matrix.ext }}" "$file"
-          gh release upload "$GITHUB_REF_NAME" "$file"
-  publish:
+      - run: cp "target/release/netrai${{ matrix.ext }}" "$FILE"
+      # Lets anyone check that a download was built here, from this code.
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.FILE }}
+      - run: gh release upload "$GITHUB_REF_NAME" "$FILE"
+
+  # Download each file as a person would, on a machine that did not build it, and use it.
+  try:
     needs: build
+    permissions:
+      contents: write # drafts are visible only to those who can edit them
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
+          - { os: windows-latest, name: windows-x64, ext: .exe }
+    runs-on: ${{ matrix.os }}
+    env:
+      FILE: netrai-${{ matrix.name }}${{ matrix.ext }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fontconfig fonts-dejavu-core
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern "$FILE"
+          gh attestation verify "$FILE" --repo "$GITHUB_REPOSITORY"
+          chmod +x "$FILE"
+          tests/smoke.sh "./$FILE" "${GITHUB_REF_NAME#v}"
+
+  package:
+    needs: try
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir dist && gh release download "$GITHUB_REF_NAME" --dir dist
+          packaging/build.sh "${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS dist/netrai.mcpb dist/netrai-npm.tgz server.json
+
+  publish:
+    needs: package
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - run: gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  container:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          for arch in x64 arm64; do gh release download "$GITHUB_REF_NAME" --pattern "netrai-linux-$arch"; done
+          mkdir -p dist/amd64 dist/arm64
+          install -m 755 netrai-linux-x64 dist/amd64/netrai
+          install -m 755 netrai-linux-arm64 dist/arm64/netrai
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push -f packaging/Dockerfile .
+          docker run --rm "$image:latest" --version
+
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern server.json
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz | tar xz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+
+  # Runs only once a crates.io token has been added to the repository's secrets.
+  crate:
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      - if: env.CARGO_REGISTRY_TOKEN != ''
+        run: cargo publish --locked

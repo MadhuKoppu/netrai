@@ -1,0 +1,9 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MadhuKoppu/netrai",
+  "title": "Netrai",
+  "description": "A browser for agents that can prove a quote is really on the page, visible to people.",
+  "repository": { "url": "https://github.com/MadhuKoppu/netrai", "source": "github" },
+  "version": "0.0.0",
+  "packages": [{ "registryType": "mcpb", "identifier": "", "fileSha256": "", "transport": { "type": "stdio" } }]
+}

@@ -1,0 +1,19 @@
+name: A page Netrai gets wrong
+description: A wrong verdict, missing content, a click that does nothing, a crash
+body:
+  - type: input
+    id: url
+    attributes: { label: Address of the page, description: A public page that others can open }
+    validations: { required: true }
+  - type: textarea
+    id: command
+    attributes: { label: What you ran, render: sh }
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes: { label: What came back, and what you expected }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version and system, placeholder: netrai 0.2.0 on Windows 11 }
+    validations: { required: true }
