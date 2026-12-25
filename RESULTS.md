@@ -42,7 +42,7 @@ Four small framework apps on a local server, five runs each, starting a new proc
 
 | | Median time | Median peak memory |
 | --- | --- | --- |
-| Netrai | 0.05 s | 10 MB |
+| Netrai | 0.05 s | 11 MB |
 | Chrome 159, headless, new profile | 0.5 s | 305 MB |
 
 This is Netrai's best case. Chrome pays its start-up cost on every run here, would share it across pages in real use, and does far more, including drawing the page. Two hundred loads of the same apps through `netrai batch --parallel 8` took 2.3 seconds in one process with a peak of 51 MB.
