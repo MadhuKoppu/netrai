@@ -132,6 +132,17 @@ impl Host {
         self.laid.as_mut()?.2.as_mut()
     }
 
+    /// The current layout, to be used together with the document it shows.
+    pub fn lend(&mut self) -> Option<Layout> {
+        self.laid.as_mut()?.2.take()
+    }
+
+    pub fn take_back(&mut self, l: Option<Layout>) {
+        if let Some(laid) = &mut self.laid {
+            laid.2 = l;
+        }
+    }
+
     /// For page scripts, which may ask after every change: past a point, old answers will do.
     fn geometry(&mut self) -> Option<&mut Layout> {
         if !self.geometry {

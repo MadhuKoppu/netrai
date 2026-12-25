@@ -1,0 +1,14 @@
+{
+  "name": "netrai",
+  "version": "0.0.0",
+  "description": "A browser for AI agents that can prove what it read",
+  "license": "Apache-2.0",
+  "author": "Madhu Koppu",
+  "homepage": "https://github.com/MadhuKoppu/netrai#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/MadhuKoppu/netrai.git" },
+  "mcpName": "io.github.MadhuKoppu/netrai",
+  "keywords": ["browser", "headless", "ai", "agents", "mcp", "playwright", "puppeteer"],
+  "bin": { "netrai": "netrai.js" },
+  "files": ["netrai.js", "checksums.json"],
+  "engines": { "node": ">=18.17" }
+}

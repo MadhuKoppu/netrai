@@ -55,7 +55,7 @@ Disguising the browser as a person's Chrome is a common request. It turns the pr
 
 ## 9. Draw late, and only when asked
 
-Most reading needs no layout, so none is done until a picture, a DevTools client or a labelled control asks for it. Then the live document is copied into the layout engine, laid out, and kept until the page changes. A plain read still takes milliseconds.
+Most reading needs no layout, so none is done until a picture, a proof, a DevTools client or a labelled control asks for it. Then the live document is copied into the layout engine, laid out, and kept until the page changes. A plain read still takes milliseconds.
 
 ## 10. To support a tool, run the tool
 
@@ -71,6 +71,24 @@ After a harmless edit to the browser's own script, every module import failed wi
 
 *Lesson: when an error message has nothing to do with the code that failed, ask who was here before.*
 
+## 12. The best feature was the least tested
+
+Quote checking is the point of this project, and its tests passed. Then we stopped testing that it worked and started trying to fool it. It failed 36 of the first 56 tries.
+
+Most failures had one cause: it asked the page's styles whether text was hidden, and there is always one more way to hide text. A list of tricks can only grow behind the tricksters. So the check now asks a different question: *does the picture change when these words are taken out?* One comparison replaced a dozen rules that were never written, and it catches tricks that nobody listed.
+
+*Lesson: write the tests as someone who wants the wrong answer. When the fixes start to look like a list, look for the question behind it.*
+
+## 13. The same page, two layouts
+
+On the live Python documentation the check called a plain menu link hidden. Replayed from a tape, the same page was right every time. The only difference was time: live, the first layout ran before the stylesheet arrived, and the layout engine kept some boxes from that first try. Now, if anything arrived late, the layout starts again with everything at hand.
+
+*Lesson: a recording that never fails is also evidence. It tells you the bug is in the timing.*
+
+## 14. True and misleading
+
+"Accepted for opened batteries" is on the shop's page word for word. The page says "not accepted for opened batteries". A yes or no check calls that proven, so an answer of `visible` can now carry a caution. The first version warned about any "not" in the sentence and was wrong so often on real pages that nobody would have read it. It now looks only at the words right around the quote.
+
 ## Map of the code
 
 | File | Job |
@@ -81,10 +99,10 @@ After a harmless edit to the browser's own script, every module import failed wi
 | `net.rs` | Requests, cookies, CORS, robots.txt, tapes and the private network guard |
 | `extract.rs` | Markdown, text and snapshots |
 | `page.rs` | A tab: loading, acting, outcomes and diffs |
-| `proof.rs` | Checking quotes |
+| `passage.rs`, `proof.rs` | The page as a run of words, and checking quotes against it |
 | `session.rs` | Staying signed in between runs |
 | `job.rs` | Job postings, an example of a reader for one kind of page |
-| `layout.rs` | Layout, pictures and positions, through Blitz |
+| `layout.rs` | Layout, pictures, positions, and whether words can be seen, through Blitz |
 | `cdp.rs`, `cdp.js` | The DevTools server for Playwright and Puppeteer |
 | `mcp.rs`, `main.rs` | Tools for agents, and the command line |
 | `skills/` | What an assistant is told about using all this |

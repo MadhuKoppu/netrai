@@ -48,7 +48,7 @@ impl Refs {
 const SKIP: &[&str] = &[
     "script", "style", "noscript", "noframes", "template", "head", "meta", "link", "svg", "canvas", "audio", "video", "object", "datalist", "title",
 ];
-const BLOCK: &[&str] = &[
+pub const BLOCK: &[&str] = &[
     "address", "article", "aside", "blockquote", "body", "dd", "details", "dialog", "div", "dl", "dt", "fieldset",
     "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "html", "legend",
     "li", "main", "menu", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "tfoot", "thead", "tr", "ul",
@@ -495,42 +495,12 @@ pub fn render(d: &Dom, root: Id, mode: Mode, base: Option<&Url>, refs: Option<&m
     r.out
 }
 
-/// Text a person could actually see, leaving out what is styled to be unreadable.
-pub fn seen_text(d: &Dom) -> String {
-    let vis = Visibility::new(d).strict();
-    let mut r = Render { d, vis: &vis, base: None, mode: Mode::Text, refs: None, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![] };
-    r.walk(DOC);
-    r.flush();
-    r.out
-}
-
 pub fn inner_text(d: &Dom, id: Id) -> String {
     let vis = Visibility::markup_only(d, id);
     let mut r = Render { d, vis: &vis, base: None, mode: Mode::Text, refs: None, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![] };
     r.walk_kids(id);
     r.flush();
     r.out.trim_end().to_string()
-}
-
-/// Every word in the document, displayed or not, except code and styles.
-pub fn all_text(d: &Dom) -> String {
-    let mut out = String::new();
-    let mut stack = vec![DOC];
-    while let Some(n) = stack.pop() {
-        if matches!(d.tag(n), "script" | "style") {
-            continue;
-        }
-        if let Data::Text(s) = &d.node(n).data {
-            out.push_str(s);
-            let inline = d.node(n).parent.is_some_and(|p| !BLOCK.contains(&d.tag(p)));
-            out.push_str(if inline { "" } else { " " });
-        }
-        let e = d.el(n);
-        stack.extend(d.node(n).children.iter().rev());
-        stack.extend(e.and_then(|e| e.shadow));
-        stack.extend(e.and_then(|e| e.template));
-    }
-    out
 }
 
 /// The element holding a page's main content, or the whole document.
@@ -605,6 +575,9 @@ pub fn warnings(d: &Dom) -> Vec<String> {
     ];
     let vis = Visibility::new(d);
     let mut out = vec![];
+    if d.cut {
+        out.push("the page is nested thousands of levels deep, so the rest of it was not read".into());
+    }
     let mut stack = vec![(DOC, false)];
     let mut concealed: Vec<String> = vec![];
     let mut all = String::new();

@@ -522,7 +522,20 @@ class ShadowRoot extends DocumentFragment {
   set innerHTML(v) { replaceAll(this, () => h.setInner(ID(this), String(v))); }
   get activeElement() { return null; }
 }
-Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', { value: [], writable: true });
+// Scripts may replace this list or push to it, and may change a sheet after adding it.
+const adopted = {
+  get() {
+    return lazy(this, 'adopted', () => {
+      const root = this, sync = () => h.rules(ID(root), list.map((s) => s.cssRules.map((r) => r.cssText).join('\n')).join('\n'));
+      const list = [];
+      list.sync = sync;
+      Object.defineProperty(list, 'sync', { enumerable: false });
+      return new Proxy(list, { set(t, k, v) { t[k] = v; if (v instanceof CSSStyleSheet) v.users.add(sync); sync(); return true; } });
+    });
+  },
+  set(v) { this.adoptedStyleSheets.splice(0, Infinity, ...v); },
+};
+Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', adopted);
 
 class DOMTokenList {
   constructor(el, name) { define(this, { el, name }); }
@@ -787,9 +800,9 @@ element('HTMLAreaElement', 'area', 'u:href s:target s:alt', urlParts);
 element('HTMLScriptElement', 'script', 'u:src s:type b:async b:defer s:charset s:crossOrigin s:integrity b:noModule', { get text() { return this.textContent; }, set text(v) { this.textContent = v; } }).supports = (t) => ['classic', 'module', 'importmap'].includes(t);
 element('HTMLLinkElement', 'link', 'u:href s:rel s:type s:media s:as s:crossOrigin s:integrity b:disabled', { get sheet() { return null; }, get relList() { return new DOMTokenList(this, 'rel'); } });
 class CSSStyleSheet {
-  constructor() { this.cssRules = []; this.disabled = false; }
+  constructor() { this.cssRules = []; this.disabled = false; Object.defineProperty(this, 'users', { value: new Set() }); }
   // Frameworks add rules this way in production, so they count like written ones.
-  changed() { if (this.ownerNode) h.rules(ID(this.ownerNode), this.cssRules.map((r) => r.cssText).join('\n')); }
+  changed() { this.users.forEach((f) => f()); if (this.ownerNode) h.rules(ID(this.ownerNode), this.cssRules.map((r) => r.cssText).join('\n')); }
   insertRule(r, i = 0) { this.cssRules.splice(i, 0, { cssText: String(r), selectorText: String(r).split('{')[0].trim() }); this.changed(); return i; }
   deleteRule(i) { this.cssRules.splice(i, 1); this.changed(); }
   addRule(s, r, i = this.cssRules.length) { this.insertRule(`${s} { ${r} }`, i); return -1; }
@@ -811,7 +824,30 @@ element('HTMLMetaElement', 'meta', 's:name s:content s:httpEquiv:http-equiv');
 element('HTMLBaseElement', 'base', 's:target', { get href() { return h.base(); }, set href(v) { this.setAttribute('href', v); } });
 element('HTMLTitleElement', 'title', '', { get text() { return this.textContent; }, set text(v) { this.textContent = v; } });
 element('HTMLLabelElement', 'label', 's:htmlFor:for', { get control() { return this.htmlFor ? document.getElementById(this.htmlFor) : this.querySelector('input,select,textarea,button'); } });
-element('HTMLCanvasElement', 'canvas', 'n:width n:height', { getContext: () => null, toDataURL: () => 'data:,', toBlob(f) { setTimeout(() => f(null)); } });
+// Nothing is drawn on a canvas, but chart libraries take the whole page down when they cannot try.
+class CanvasRenderingContext2D {
+  constructor(canvas) {
+    Object.assign(this, { canvas, font: '10px sans-serif', fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, globalAlpha: 1, textAlign: 'start', textBaseline: 'alphabetic', lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)', shadowOffsetX: 0, shadowOffsetY: 0, globalCompositeOperation: 'source-over', imageSmoothingEnabled: true, direction: 'ltr', filter: 'none' });
+  }
+  measureText(s) {
+    const size = parseFloat((/([\d.]+)px/.exec(this.font) || [])[1]) || 10, width = String(s).length * size * 0.5;
+    return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width, actualBoundingBoxAscent: size * 0.75, actualBoundingBoxDescent: size * 0.2, fontBoundingBoxAscent: size * 0.9, fontBoundingBoxDescent: size * 0.2 };
+  }
+  createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(Math.min(w * h * 4 || 0, 1 << 26)) }; }
+  getImageData(x, y, w, h) { return this.createImageData(w, h); }
+  createLinearGradient() { return { addColorStop() {} }; }
+  getContextAttributes() { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; }
+  getTransform() { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }; }
+  getLineDash() { return []; }
+  isPointInPath() { return false; }
+  isPointInStroke() { return false; }
+}
+CanvasRenderingContext2D.prototype.createRadialGradient = CanvasRenderingContext2D.prototype.createConicGradient = CanvasRenderingContext2D.prototype.createLinearGradient;
+CanvasRenderingContext2D.prototype.createPattern = () => ({ setTransform() {} });
+'save restore scale rotate translate transform setTransform resetTransform beginPath closePath moveTo lineTo bezierCurveTo quadraticCurveTo arc arcTo ellipse rect roundRect fill stroke clip fillRect strokeRect clearRect fillText strokeText drawImage putImageData setLineDash drawFocusIfNeeded reset'.split(' ').forEach((k) => { CanvasRenderingContext2D.prototype[k] = function () {}; });
+expose({ CanvasRenderingContext2D });
+if (!globalThis.Path2D) expose({ Path2D: class Path2D { addPath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} closePath() {} } });
+element('HTMLCanvasElement', 'canvas', 'n:width n:height', { getContext(kind) { return kind === '2d' ? lazy(this, 'context', () => new CanvasRenderingContext2D(this)) : null; }, toDataURL: () => 'data:,', toBlob(f) { setTimeout(() => f(null)); } });
 const media = { play() { return Promise.reject(new DOMException('Media playback is not available', 'NotSupportedError')); }, pause() {}, load() {}, canPlayType: () => '', get paused() { return true; } };
 G.HTMLMediaElement = class HTMLMediaElement extends HTMLElement {};
 element('HTMLVideoElement', 'video', 'u:src u:poster b:controls b:autoplay b:loop b:muted', media);
@@ -1037,6 +1073,7 @@ class Document extends Node {
 define(Document.prototype, ParentNode); define(Document.prototype, byQuery);
 addHandlers(Document.prototype, [...EVENTS, 'readystatechange', 'visibilitychange', 'DOMContentLoaded']);
 class HTMLDocument extends Document {}
+Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adopted);
 Document.prototype.fonts = Object.assign(new EventTarget(), { ready: Promise.resolve(), load: () => Promise.resolve([]), check: () => true, add() {} });
 let ready = 'loading';
 

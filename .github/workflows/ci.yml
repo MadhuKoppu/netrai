@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # New holes in dependencies turn up without any change here.
+    - cron: "17 6 * * 1"
 permissions:
   contents: read
 jobs:
@@ -19,6 +22,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fontconfig fonts-dejavu-core
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tests/smoke.sh "$PWD/target/debug/netrai${{ runner.os == 'Windows' && '.exe' || '' }}" "$version"
       - if: runner.os == 'Linux'
         working-directory: tests/clients
         run: npm ci && npm test
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2

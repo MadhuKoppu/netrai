@@ -16,9 +16,15 @@ Netrai is a browser for AI agents that answers one question no other step in the
 | Verdict | What it means |
 | --- | --- |
 | `visible` | Word for word in text a person can see |
-| `hidden` | On the page, but hidden from people, for example by `display:none`, zero opacity or a position off screen |
+| `hidden` | On the page, but no person can see it: white on white, covered up, shrunk, faded or moved off screen |
 | `altered` | Something close is there. You get the page's own words and what differs |
 | `absent` | Not on the page |
+
+**It looks, it does not guess.** Netrai draws the page twice, once with the quoted words and once without them. If the two pictures are the same, nobody can see those words, whatever trick hid them.
+
+**It also says when a true quote misleads.** `visible` can come with a `caution`: the price is crossed out, the sentence starts with "Returns are not", the words come from two separate boxes, or the text is cut off on screen.
+
+[Seventy-one pages built to fool it](tests/traps.txt) run as a test on every change. Know a trick that gets past? [Send it](https://github.com/MadhuKoppu/netrai/issues/new/choose).
 
 Every check carries a receipt: URL, HTTP status, time and the SHA-256 of the document. Record a visit to a **tape** and the proof still works offline, after the page has changed or gone.
 
@@ -26,12 +32,12 @@ Every check carries a receipt: URL, HTTP status, time and the SHA-256 of the doc
 
 It opens real pages, runs their JavaScript, signs in, fills forms, clicks, follows links, takes pictures and goes inside frames. There is no Chrome behind it.
 
-- **One file, quick to start.** The demo shop reads in 28 ms using 13 MB of memory. Starting headless Chrome to read the same page took 0.5 s. [How this was measured](RESULTS.md#speed-and-memory-next-to-chrome).
+- **One file, quick to start.** The demo shop reads in 22 ms using 14 MB of memory. Starting headless Chrome to read the same page took 0.5 s. [How this was measured](RESULTS.md#speed-and-memory-next-to-chrome).
 - **Works with Playwright and Puppeteer.** Run `netrai serve` and connect the scripts you already have. Record a run once, then replay it offline with the same responses and random numbers.
 - **Teaches itself to your assistant.** `netrai skill` prints a guide that any AI assistant can load.
 - **Says when it did not get the page.** `ok`, `login_wall`, `bot_check`, `rate_limited`, `not_found`, `http_error`, `empty` or `timeout`. An error page is never passed off as content.
 - **Tells the agent what its click did.** Only the lines that changed, or `nothing on the page changed`.
-- **Skips the waiting.** When a page is only waiting on a timer, Netrai moves the page's clock forward. The demo shop holds its price back for 1.5 seconds, and is read in 28 ms anyway.
+- **Skips the waiting.** When a page is only waiting on a timer, Netrai moves the page's clock forward. The demo shop holds its price back for 1.5 seconds, and is read in 22 ms anyway.
 - **Asks before agreeing.** An "Are you sure?" box gets Cancel unless the agent says otherwise.
 - **Warns about text aimed at the model**, such as invisible instructions.
 - **Reads the facts a page states for machines**: products, prices, articles, events, recipes (`--as data`).
@@ -43,13 +49,22 @@ It opens real pages, runs their JavaScript, signs in, fills forms, clicks, follo
 
 ## Install
 
-Download a binary from [Releases](https://github.com/MadhuKoppu/netrai/releases), or build it with a current stable Rust and a C compiler:
+**Download** one file from [Releases](https://github.com/MadhuKoppu/netrai/releases/latest). On Linux or a Mac:
 
 ```sh
-cargo install --git https://github.com/MadhuKoppu/netrai
+curl -fL -o netrai https://github.com/MadhuKoppu/netrai/releases/latest/download/netrai-linux-x64   # or linux-arm64, macos-arm64, macos-x64
+chmod +x netrai && ./netrai --version
 ```
 
-On a bare Linux server or container, pictures and Playwright also need `fontconfig` and a font, for example `apt install fontconfig fonts-dejavu-core`. Reading and proving do not.
+On Windows, take `netrai-windows-x64.exe`. It is not signed with a paid certificate, so Windows may ask before it runs the first time. You can [check that GitHub built it from this code](SECURITY.md#check-a-download).
+
+**Or build it** with a current stable Rust and a C compiler:
+
+```sh
+cargo install --locked --git https://github.com/MadhuKoppu/netrai
+```
+
+On a bare Linux server or container, install `fontconfig` and a font, for example `apt install fontconfig fonts-dejavu-core`. Without them Netrai cannot draw: there are no pictures, and `prove` judges by the page's styles alone and says `"drawn": false`.
 
 ## Give it to your AI assistant
 
@@ -136,7 +151,9 @@ netrai job URL                        # a ready-made reader for one kind of page
 
 Netrai has its own DOM and CSS selector engine on top of the QuickJS JavaScript engine, and uses [Blitz](https://github.com/DioxusLabs/blitz) to lay out and draw pages. Know this before relying on it:
 
-- `visible` means no rule Netrai understands hides the text. Text in the same colour as its background, or covered by another element, still counts as visible.
+- `prove` judges the page as Netrai draws it in a window 1280 pixels wide. It scrolls, and opens scrolling boxes and `<details>`, but does not click tabs or menus open. Lettering inside pictures is not read.
+- `caution` spots common ways a quote misleads, mostly in English. No caution does not mean a quote is fair.
+- The warning about hidden instructions goes by the page's styles and does not draw, so it misses some of the tricks that `prove` catches.
 - A receipt records what this copy of Netrai received. It is not signed, so it helps you check your own agent and does not settle a dispute with someone else.
 - Pictures are close to Chrome's, not identical. Video, canvas and WebGL are not drawn, and pictures are PNG only.
 - No PDFs or WebSockets. An embedded frame cannot exchange messages with the page around it, which many payment forms need.
@@ -149,7 +166,9 @@ If you need Chrome's exact pixels, use Chrome. Other headless browsers with a De
 
 ## Contributing
 
-`cargo test` runs everything, offline. `npm install && npm test` in `tests/clients` drives a debug build with the real Playwright and Puppeteer. A page that reads badly makes a good issue: attach a tape (`--record page.tape`) if the page is public, and the bug can be replayed exactly. [LEARNINGS.md](LEARNINGS.md) explains how the pieces work and why.
+A page that Netrai gets wrong makes the best issue. Attach a tape (`--record page.tape`) if the page is public, and the bug can be replayed exactly. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, [LEARNINGS.md](LEARNINGS.md) explains how the pieces work and why, and [SECURITY.md](SECURITY.md) says how to report a hole privately.
+
+MCP Registry name: `mcp-name: io.github.MadhuKoppu/netrai`
 
 ## Licence
 

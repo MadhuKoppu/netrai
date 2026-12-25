@@ -6,11 +6,13 @@ use crate::selector::{Key, Selector};
 use std::collections::{HashMap, HashSet};
 
 /// The properties that matter, by index into a rule's declarations.
-const PROPS: &[&str] = &["display", "visibility", "opacity", "font-size", "left", "top", "text-indent", "clip", "clip-path", "height", "max-height", "overflow"];
+const PROPS: &[&str] = &["display", "visibility", "opacity", "font-size", "left", "top", "text-indent", "clip", "clip-path", "filter", "content-visibility", "height", "max-height", "overflow", "-webkit-text-fill-color", "background-clip", "-webkit-background-clip"];
 const GONE: std::ops::Range<usize> = 0..2;
-const FAINT: std::ops::Range<usize> = 2..9;
-const HEIGHTS: std::ops::Range<usize> = 9..11;
-const OVERFLOW: usize = 11;
+const FAINT: std::ops::Range<usize> = 2..11;
+const HEIGHTS: std::ops::Range<usize> = 11..13;
+const OVERFLOW: usize = 13;
+const FILL: usize = 14;
+const CLIPS: std::ops::Range<usize> = 15..17;
 
 /// The window every page is told it has.
 const WIDTH: f64 = 1280.0;
@@ -160,7 +162,11 @@ fn conceals(prop: usize, v: &str) -> bool {
             v.starts_with("rect(") && sides.len() == 4 && sides.iter().all(|s| *s == sides[0] && *s != "auto")
         }
         "clip-path" => v.replace(' ', "").starts_with("circle(0") || v.strip_prefix("inset(").and_then(number_in).is_some_and(|n| n >= 50.0),
+        "filter" => v.replace(' ', "").contains("opacity(0)") || v.replace(' ', "").contains("opacity(0%)"),
+        "content-visibility" => v == "hidden",
         "overflow" => matches!(v, "hidden" | "clip"),
+        "-webkit-text-fill-color" => v == "transparent",
+        "background-clip" | "-webkit-background-clip" => v == "text",
         _ => false,
     }
 }
@@ -219,6 +225,52 @@ fn feature(f: &str) -> bool {
     matches!(f, "all" | "screen" | "hover" | "pointer" | "color")
 }
 
+/// Rewrite the styles of a shadow tree so that they reach only elements marked as part of it.
+pub fn scoped(css: &str, mark: &str) -> String {
+    let (mut out, mut rest) = (String::new(), css);
+    while let Some(open) = rest.find('{') {
+        let Some(close) = closing(&rest[open..]) else { break };
+        let from = rest[..open].rfind([';', '/']).map_or(0, |i| i + 1);
+        let (before, head, body) = (&rest[..from], rest[from..open].trim(), &rest[open + 1..open + close]);
+        rest = &rest[open + close + 1..];
+        out.push_str(before);
+        let at = head.strip_prefix('@').map(|a| a.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("").to_ascii_lowercase());
+        let (head, body) = match at.as_deref() {
+            Some("media" | "supports" | "layer" | "container") => (head.into(), scoped(body, mark)),
+            Some(_) => (head.into(), body.into()),
+            None => (split_top(head, ',').into_iter().map(|s| scope(s.trim(), mark)).collect::<Vec<_>>().join(", "), body.into()),
+        };
+        out.push_str(&format!("{head} {{{body}}}\n"));
+    }
+    out + rest
+}
+
+fn scope(selector: &str, mark: &str) -> String {
+    if let Some((_, s)) = selector.split_once("::slotted(") {
+        return format!("slot:where([data-tree=\"{mark}\"]) > {}", s.trim_end_matches(')'));
+    }
+    let host = format!("[data-host=\"{mark}\"]");
+    let s = match selector.split_once(":host(") {
+        Some((a, b)) => format!("{a}{host}{}", b.replacen(')', "", 1)),
+        None => selector.replace(":host", &host),
+    };
+    // The subject is what follows the last combinator.
+    let (mut depth, mut last) = (0, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ' ' | '>' | '+' | '~' if depth == 0 => last = i + 1,
+            _ => {}
+        }
+    }
+    if s[last..].contains(&host) {
+        return s;
+    }
+    let end = s[last..].find("::").map_or(s.len(), |i| last + i);
+    format!("{}:where([data-tree=\"{mark}\"]){}", &s[..end], &s[end..])
+}
+
 /// What an element's own markup says, before any stylesheet.
 fn by_markup(d: &Dom, id: Id) -> bool {
     d.attr(id, "hidden").is_some_and(|v| v != "until-found")
@@ -248,21 +300,28 @@ pub struct Visibility {
 
 impl Visibility {
     pub fn new(d: &Dom) -> Self {
-        let nodes: Vec<Id> = d.descendants(DOC).into_iter().filter(|&n| d.el(n).is_some()).collect();
+        let mut out = Visibility::default();
+        let mut roots = vec![DOC];
+        while let Some(root) = roots.pop() {
+            out.tree(d, root, &mut roots);
+        }
+        out
+    }
+
+    /// One tree, the document's or a shadow root's: neither styles the other.
+    fn tree(&mut self, d: &Dom, root: Id, roots: &mut Vec<Id>) {
+        let nodes: Vec<Id> = d.descendants(root).into_iter().filter(|&n| d.el(n).is_some()).collect();
+        roots.extend(nodes.iter().filter_map(|&n| d.el(n)?.shadow));
+        let adopted = d.rules.get(&root).map(|css| Sheet::parse(css));
         let inline: HashMap<Id, Sheet> = nodes.iter().filter(|&&n| d.tag(n) == "style").map(|&n| (n, Sheet::parse(&(d.text(n) + d.rules.get(&n).map_or("", |s| s.as_str()))))).collect();
         // Rules filed under the part of the selector an element must have.
         let mut filed: HashMap<Key, Vec<(usize, &Rule)>> = HashMap::new();
         let mut order = 0;
-        for n in &nodes {
-            let sheet = inline.get(n).or_else(|| d.sheets.get(n).and_then(|s| s.as_ref()));
-            if let Some(sheet) = sheet.filter(|_| media(d.attr(*n, "media").unwrap_or(""))) {
-                for r in &sheet.0 {
-                    order += 1;
-                    filed.entry(r.selector.key()).or_default().push((order, r));
-                }
-            }
+        let linked = nodes.iter().filter(|&&n| media(d.attr(n, "media").unwrap_or(""))).filter_map(|n| inline.get(n).or_else(|| d.sheets.get(n)?.as_ref()));
+        for r in linked.chain(&adopted).flat_map(|s| &s.0) {
+            order += 1;
+            filed.entry(r.selector.key()).or_default().push((order, r));
         }
-        let mut out = Visibility::default();
         for &n in &nodes {
             let keys = std::iter::once(Key::Any)
                 .chain(std::iter::once(Key::Tag(d.tag(n).to_ascii_lowercase())))
@@ -278,7 +337,7 @@ impl Visibility {
             };
             let mut seen = HashSet::new();
             for (order, r) in keys.filter_map(|k| filed.get(&k)).flatten() {
-                if seen.insert(*order) && r.selector.matches(d, n, DOC) {
+                if seen.insert(*order) && r.selector.matches(d, n, root) {
                     r.decls.iter().for_each(|x| offer(x, r.specificity, *order));
                 }
             }
@@ -286,15 +345,14 @@ impl Visibility {
             own.iter().for_each(|x| offer(x, usize::MAX, usize::MAX));
             let on = |r: std::ops::Range<usize>| won[r].iter().any(|w| w.1);
             // Pages often hide the whole body until their fonts arrive.
-            let root = matches!(d.tag(n), "html" | "body") && own.is_empty();
-            if by_markup(d, n) || (on(GONE) && !root) {
-                out.gone.insert(n);
+            let frame = matches!(d.tag(n), "html" | "body") && own.is_empty();
+            if by_markup(d, n) || (on(GONE) && !frame) {
+                self.gone.insert(n);
             }
-            if !root && (on(FAINT) || (on(HEIGHTS) && won[OVERFLOW].1)) {
-                out.faint.insert(n);
+            if !frame && (on(FAINT) || (on(HEIGHTS) && won[OVERFLOW].1) || (won[FILL].1 && !on(CLIPS))) {
+                self.faint.insert(n);
             }
         }
-        out
     }
 
     /// Markup and inline styles alone, which is quick enough for scripts to ask often.

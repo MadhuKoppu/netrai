@@ -1,0 +1,25 @@
+{
+  "manifest_version": "0.3",
+  "name": "netrai",
+  "display_name": "Netrai",
+  "version": "0.0.0",
+  "description": "A browser for AI agents that can prove what it read",
+  "author": { "name": "Madhu Koppu", "url": "https://github.com/MadhuKoppu" },
+  "repository": { "type": "git", "url": "https://github.com/MadhuKoppu/netrai.git" },
+  "homepage": "https://github.com/MadhuKoppu/netrai",
+  "license": "Apache-2.0",
+  "keywords": ["browser", "web", "quotes", "fact-checking"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/netrai-linux",
+    "mcp_config": {
+      "command": "${__dirname}/server/netrai-linux",
+      "args": ["mcp"],
+      "platform_overrides": {
+        "darwin": { "command": "${__dirname}/server/netrai-macos" },
+        "win32": { "command": "${__dirname}/server/netrai.exe" }
+      }
+    }
+  },
+  "compatibility": { "platforms": ["darwin", "win32", "linux"] }
+}
