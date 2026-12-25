@@ -1,0 +1,61 @@
+# What building Netrai taught
+
+Notes on the decisions that turned out to matter, including the mistakes.
+
+## 1. Proof is only as good as your idea of "visible"
+
+The first version called a quote visible if it appeared in the rendered text. A test page with one `opacity:0` sentence broke that: the invisible sentence was reported as visible, in the very feature the project is named for. Fixing it properly meant fetching linked stylesheets, resolving the cascade for the dozen properties that hide text, and evaluating media queries. If a stylesheet cannot be loaded, the result now says so.
+
+Text styled to be invisible still appears in the normal page output, with a warning, because pages often start content at zero opacity and fade it in. Only `prove` treats it as hidden.
+
+*Lesson: write the attack against your main claim before you write the README.*
+
+## 2. Time in a page is just a number
+
+Most waiting in a headless browser is waiting for timers. Netrai keeps its own clock. While a request is in flight, the clock runs at real speed. When nothing is in flight, it jumps to the next timer. A page that sleeps 2.5 seconds finishes at once, and "is the page done?" gets a clear answer: no requests, and no timers due within the settle budget.
+
+One trap: code that loops until `Date.now()` moves would hang, so every reading of the clock nudges it forward slightly.
+
+## 3. Determinism has to be complete
+
+Recording responses is not enough to replay a page. Scripts also read the clock, `Math.random()` and `crypto`, and responses arrive in a different order each run. A replay fixes all four. Leave one out and the output usually matches, which is worse than never matching.
+
+## 4. Tell an agent what changed, not what is there
+
+After a click, a full snapshot costs a lot of tokens and hides the news. A line diff of the snapshot is short and answers the question the agent has. It only works if element numbers never change while the page is open, and if each control has a line to itself.
+
+The most useful reply is the dullest one: `nothing on the page changed`. Without it, an agent assumes the click worked.
+
+## 5. Loading is not reading
+
+A 429 with an empty body, a sign-in form and a "checking your browser" page all load without error. Treating them as content produces confident nonsense downstream. Naming the outcome costs a few checks and saves the caller from guessing.
+
+## 6. Frameworks test the corners of the DOM
+
+- React shadows `value` on each input to track changes. Typing has to call the setter on the prototype, or React ignores the event.
+- React and jQuery both listen high in the tree. Marking every element with a click listener as a control floods the snapshot, so only leaf-like ones count.
+- Old pages use an element's `id` as a global variable. It is ugly and in the standard, and pages break without it.
+
+## 7. Borrow checking moved to run time bites at the edges
+
+The page state sits in a `RefCell` because JavaScript calls back into Rust at any moment. Every unit test passed, then most of the end-to-end tests crashed on two lines that looked harmless: in an `if let`, a temporary borrow lives until the end of the block. Taking the value in its own statement fixed both.
+
+*Lesson: unit tests could not have found this. Tests that run the real binary did, on the first run.*
+
+## 8. Things left out on purpose
+
+Disguising the browser as a person's Chrome is a common request. It turns the project into an arms race and puts it at odds with the sites it reads. Netrai says what it is, can obey robots.txt, and reports a bot check as a bot check.
+
+## Map of the code
+
+| File | Job |
+| --- | --- |
+| `dom.rs`, `selector.rs` | The document tree, HTML parsing and CSS selectors |
+| `style.rs` | Which text the page hides |
+| `js.rs`, `prelude.js` | The JavaScript engine, the clock and the browser environment pages see |
+| `net.rs` | Requests, cookies, CORS, robots.txt, tapes and the private network guard |
+| `extract.rs` | Markdown, text and snapshots |
+| `page.rs` | A tab: loading, acting, outcomes and diffs |
+| `proof.rs` | Checking quotes |
+| `job.rs` | Job postings |
+| `mcp.rs`, `main.rs` | The two ways in |

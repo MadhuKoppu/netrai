@@ -1,0 +1,271 @@
+mod dom;
+mod extract;
+mod job;
+mod js;
+mod mcp;
+mod net;
+mod page;
+mod proof;
+mod selector;
+mod style;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use extract::Mode;
+use js::Limits;
+use net::Net;
+use page::{Outcome, Tab};
+use proof::Verdict;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Deeply nested pages recurse deeply; memory is only committed if used.
+const STACK: usize = 512 * 1024 * 1024;
+
+#[derive(Parser)]
+#[command(version, about = "A browser for AI agents that can prove what it read", after_help = "Exit codes: 0 read normally, 1 failed, 2 bad usage, 3 loaded but not readable (see the outcome),\n4 deadline passed, 5 quote not visible on the page.")]
+struct Cli {
+    #[command(flatten)]
+    common: Common,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args, Clone)]
+struct Common {
+    /// Seconds allowed for a page to load and settle
+    #[arg(long, global = true, default_value_t = 30.0)]
+    timeout: f64,
+    /// Seconds of page timers to play out once the page goes quiet (skipped through, not waited for)
+    #[arg(long, global = true, default_value_t = 3.0)]
+    settle: f64,
+    /// Save every response to a tape file, for replay and later proof
+    #[arg(long, global = true, value_name = "FILE", conflicts_with = "replay")]
+    record: Option<String>,
+    /// Answer every request from a tape, without using the network
+    #[arg(long, global = true, value_name = "FILE")]
+    replay: Option<String>,
+    /// Permit localhost and private network addresses
+    #[arg(long, global = true)]
+    allow_private: bool,
+    /// Skip pages that a site's robots.txt disallows
+    #[arg(long, global = true)]
+    robots: bool,
+    /// Least seconds between page loads from the same host
+    #[arg(long, global = true, default_value_t = 0.0)]
+    pace: f64,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Markdown,
+    Text,
+    Snapshot,
+    Links,
+    Html,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Load a page, run its scripts, and print it
+    Fetch {
+        url: String,
+        #[arg(long = "as", value_enum, default_value = "markdown")]
+        format: Format,
+        /// Only the main content
+        #[arg(long)]
+        main: bool,
+        /// Print a JSON object with the outcome, receipt, warnings and content
+        #[arg(long)]
+        json: bool,
+        /// Include the requests the page made (implies --json)
+        #[arg(long)]
+        network: bool,
+        /// Wait for a CSS selector to match first
+        #[arg(long, value_name = "SELECTOR")]
+        wait_for: Option<String>,
+        /// Run JavaScript in the page and print its result instead
+        #[arg(long, value_name = "CODE")]
+        eval: Option<String>,
+    },
+    /// Check whether quotes are really on a page
+    Prove {
+        url: String,
+        #[arg(required = true)]
+        quotes: Vec<String>,
+    },
+    /// Read a job posting into JSON
+    Job { url: String },
+    /// Read many URLs from stdin, one per line, and print a JSON line for each
+    Batch {
+        /// Treat each as a job posting
+        #[arg(long)]
+        job: bool,
+        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=32))]
+        parallel: u8,
+    },
+    /// Serve the Model Context Protocol on stdin and stdout
+    Mcp,
+}
+
+fn limits(c: &Common) -> Result<Limits, String> {
+    let secs = |s: f64| Duration::try_from_secs_f64(s).map_err(|_| "times must be zero or more seconds".to_string());
+    Ok(Limits { timeout: secs(c.timeout)?, settle: secs(c.settle)?.as_secs_f64() * 1000.0 })
+}
+
+fn content(t: &Tab, f: Format, main: bool) -> Result<Value, String> {
+    Ok(match f {
+        Format::Markdown => t.read(Mode::Markdown, main)?.into(),
+        Format::Text => t.read(Mode::Text, main)?.into(),
+        Format::Html => t.html()?.into(),
+        Format::Links => json!(t.links()?),
+        Format::Snapshot => unreachable!("needs numbering"),
+    })
+}
+
+fn report(t: &mut Tab, start: Instant, f: Format, main: bool, network: bool) -> Result<Value, String> {
+    let content = if let Format::Snapshot = f { t.snapshot().into() } else { content(t, f, main)? };
+    let mut v = json!({
+        "outcome": t.outcome(), "url": t.url()?, "title": t.title()?, "receipt": t.receipt(), "warnings": t.warnings(),
+        "elapsed_ms": start.elapsed().as_millis() as u64, "console": t.log(), "content": content,
+    });
+    if network {
+        v["network"] = json!(t.exchanges());
+    }
+    Ok(v)
+}
+
+fn failed(url: &str, e: &str) -> Value {
+    let late = e.to_lowercase().contains("timeout");
+    json!({"outcome": if late { "timeout" } else { "error" }, "url": url, "error": e})
+}
+
+fn show(v: &Value) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+/// Last resort for scripts or servers that outlast every other limit.
+fn watchdog(after: Duration, url: &str) {
+    let v = failed(url, "timeout: the page did not finish in time");
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let _ = writeln!(std::io::stdout(), "{v}");
+        std::process::exit(4);
+    });
+}
+
+fn run(cli: Cli) -> Result<u8, String> {
+    let c = cli.common;
+    let lim = limits(&c)?;
+    let net = Arc::new(Net::new(net::Options {
+        allow_private: c.allow_private,
+        timeout: lim.timeout,
+        pace: Duration::try_from_secs_f64(c.pace).map_err(|e| e.to_string())?,
+        robots: c.robots,
+        record: c.record.clone(),
+        replay: c.replay.clone(),
+    })?);
+    let hard = lim.timeout * 2 + Duration::from_secs(5);
+    let start = Instant::now();
+    let read_code = |o: Outcome| if o == Outcome::Ok { 0 } else { 3 };
+    match cli.command {
+        Command::Fetch { url, format, main, json, network, wait_for, eval } => {
+            watchdog(hard, &url);
+            let json = json || network;
+            let mut t = Tab::new(net, lim);
+            if let Err(e) = t.open(&url) {
+                if json {
+                    show(&failed(&url, &e));
+                    return Ok(1);
+                }
+                return Err(e);
+            }
+            if let Some(s) = wait_for {
+                let limit = t.limits.timeout;
+                if !t.wait(Some(&s), None, limit)? {
+                    eprintln!("netrai: nothing matched {s}");
+                }
+            }
+            if let Some(code) = eval {
+                println!("{}", t.eval(&code)?);
+                return Ok(0);
+            }
+            let o = t.outcome();
+            if json {
+                show(&report(&mut t, start, format, main, network)?);
+                return Ok(read_code(o));
+            }
+            match format {
+                Format::Snapshot => print!("{}", t.snapshot()),
+                Format::Links => t.links()?.iter().for_each(|l| println!("{}\t{}", l.url, l.text)),
+                f => print!("{}", content(&t, f, main)?.as_str().unwrap_or_default()),
+            }
+            for w in t.warnings() {
+                eprintln!("netrai: warning: {w}");
+            }
+            if o != Outcome::Ok {
+                eprintln!("netrai: outcome: {} (HTTP {})", o.name(), t.status());
+            }
+            Ok(read_code(o))
+        }
+        Command::Prove { url, quotes } => {
+            watchdog(hard, &url);
+            let mut t = Tab::new(net, lim);
+            t.open(&url)?;
+            let proofs = quotes.iter().map(|q| t.prove(q)).collect::<Result<Vec<_>, _>>()?;
+            show(&json!({"outcome": t.outcome(), "receipt": t.receipt(), "warnings": t.warnings(), "proofs": proofs}));
+            Ok(if proofs.iter().all(|p| p.verdict == Verdict::Visible) { 0 } else { 5 })
+        }
+        Command::Job { url } => {
+            watchdog(hard, &url);
+            let mut t = Tab::new(net, lim);
+            if let Err(e) = t.open(&url) {
+                show(&failed(&url, &e));
+                return Ok(1);
+            }
+            let j = job::read(&t)?;
+            show(&json!(j));
+            Ok(if j.outcome == "ok" { 0 } else { 3 })
+        }
+        Command::Batch { job, parallel } => {
+            let urls = Mutex::new(std::io::BufReader::new(std::io::stdin()).lines());
+            let next = || urls.lock().unwrap().by_ref().map_while(Result::ok).map(|l| l.trim().to_string()).find(|l| !l.is_empty());
+            let work = || {
+                while let Some(url) = next() {
+                    let start = Instant::now();
+                    // A fresh tab each time keeps one page's storage from another's.
+                    let mut t = Tab::new(net.clone(), lim);
+                    let r = t.open(&url).and_then(|_| if job { job::read(&t).map(|j| json!(j)) } else { report(&mut t, start, Format::Markdown, false, false) });
+                    let mut v = r.unwrap_or_else(|e| failed(&url, &e));
+                    v["requested"] = url.into();
+                    let _ = writeln!(std::io::stdout(), "{v}");
+                }
+            };
+            std::thread::scope(|s| {
+                for _ in 0..parallel {
+                    let b = std::thread::Builder::new().stack_size(STACK);
+                    if let Err(e) = b.spawn_scoped(s, work) {
+                        eprintln!("netrai: could not start a worker: {e}");
+                    }
+                }
+            });
+            Ok(0)
+        }
+        Command::Mcp => mcp::serve(net, lim).map(|_| 0),
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let t = std::thread::Builder::new().stack_size(STACK).spawn(move || run(cli));
+    match t.map(|t| t.join()) {
+        Ok(Ok(Ok(code))) => ExitCode::from(code),
+        Ok(Ok(Err(e))) => {
+            eprintln!("netrai: {e}");
+            ExitCode::from(1)
+        }
+        _ => ExitCode::from(1),
+    }
+}
