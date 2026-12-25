@@ -249,7 +249,7 @@ pub struct Visibility {
 impl Visibility {
     pub fn new(d: &Dom) -> Self {
         let nodes: Vec<Id> = d.descendants(DOC).into_iter().filter(|&n| d.el(n).is_some()).collect();
-        let inline: HashMap<Id, Sheet> = nodes.iter().filter(|&&n| d.tag(n) == "style").map(|&n| (n, Sheet::parse(&d.text(n)))).collect();
+        let inline: HashMap<Id, Sheet> = nodes.iter().filter(|&&n| d.tag(n) == "style").map(|&n| (n, Sheet::parse(&(d.text(n) + d.rules.get(&n).map_or("", |s| s.as_str()))))).collect();
         // Rules filed under the part of the selector an element must have.
         let mut filed: HashMap<Key, Vec<(usize, &Rule)>> = HashMap::new();
         let mut order = 0;

@@ -5,7 +5,8 @@ use crate::extract::{self, Mode};
 use crate::js::{Limits, Storage};
 use crate::session::Session;
 use crate::net::Net;
-use crate::page::Tab;
+use crate::page::{Picture, Tab};
+use base64::{Engine, prelude::BASE64_STANDARD as B64};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -30,6 +31,7 @@ fn tools() -> Value {
         tool("snapshot", "Show the page again in full, with numbered controls.", json!({"page": page, "max_chars": max}), &[], true),
         tool("read", "Read the page's content without controls.", json!({"page": page, "format": {"type": "string", "enum": ["markdown", "text", "links", "data", "html"], "description": "data is what the page states for machines: products, articles, events, recipes and so on."}, "main": {"type": "boolean", "description": "Only the main content."}, "max_chars": max}), &[], true),
         tool("prove", "Check whether a quote is really on the page. Answers visible, hidden, altered (with the page's actual words) or absent.", json!({"page": page, "quote": {"type": "string"}}), &["quote"], true),
+        tool("screenshot", "Take a picture of the page, for what text cannot show: charts, layout, colours. Prefer snapshot or read for text.", json!({"page": page, "full": {"type": "boolean", "description": "The whole page instead of the first screenful."}, "labels": {"type": "boolean", "description": "Draw each control's snapshot number over it."}, "ref": {"type": "integer", "description": "Only this control."}, "selector": {"type": "string", "description": "Only the first element this CSS selector matches."}}), &[], true),
         tool("click", "Click a numbered control and report what changed. Clicking a frame loads it into the page.", json!({"page": page, "ref": r, "accept_dialogs": {"type": "boolean", "description": "Answer OK if the page asks for confirmation. Otherwise the answer is Cancel."}}), &["ref"], false),
         tool("fill", "Set a field's value. For a select, give an option; for a checkbox, true or false.", json!({"page": page, "ref": r, "value": {"type": "string"}}), &["ref", "value"], false),
         tool("press", "Press a key, such as Enter or Escape, in a control or in the focused one.", json!({"page": page, "key": {"type": "string"}, "ref": r}), &["key"], false),
@@ -48,6 +50,8 @@ struct Server {
     settle: f64,
     pages: BTreeMap<u64, Tab>,
     latest: u64,
+    /// Set by a tool whose answer is a picture.
+    image: Option<String>,
 }
 
 fn clip(s: String, args: &Value) -> String {
@@ -136,6 +140,16 @@ impl Server {
                 }
                 Ok(all.iter().enumerate().map(|(i, e)| format!("{}. {} {} {} {}\n", i + 1, e.method, e.url, e.status, e.error.as_deref().or(e.content_type.as_deref()).unwrap_or(""))).collect())
             }
+            "screenshot" => {
+                let what = Picture {
+                    full: args["full"] == true,
+                    labels: args["labels"] == true,
+                    selector: args["selector"].as_str().map(String::from),
+                    control: args["ref"].as_u64().map(|n| n as usize),
+                };
+                self.image = Some(B64.encode(self.tab(args)?.picture(&what)?));
+                Ok(String::new())
+            }
             "close" => {
                 let n = args["page"].as_u64().unwrap_or(self.latest);
                 self.pages.remove(&n).map(|_| format!("page {n} closed")).ok_or_else(|| format!("page {n} is not open"))
@@ -183,7 +197,10 @@ impl Server {
                     Ok(s) => (s, false),
                     Err(e) => (e, true),
                 };
-                json!({"content": [{"type": "text", "text": text}], "isError": bad})
+                match self.image.take() {
+                    Some(data) => json!({"content": [{"type": "image", "data": data, "mimeType": "image/png"}], "isError": false}),
+                    None => json!({"content": [{"type": "text", "text": text}], "isError": bad}),
+                }
             }
             _ => return fail(-32601, format!("Method not found: {method}"), Value::Null),
         };
@@ -196,7 +213,7 @@ impl Server {
 }
 
 pub fn serve(net: Arc<Net>, storage: Storage, session: &mut Option<Session>, limits: Limits) -> Result<(), String> {
-    let mut s = Server { net, storage, timeout: limits.timeout, settle: limits.settle, pages: BTreeMap::new(), latest: 0 };
+    let mut s = Server { net, storage, timeout: limits.timeout, settle: limits.settle, pages: BTreeMap::new(), latest: 0, image: None };
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;

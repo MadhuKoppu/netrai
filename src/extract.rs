@@ -36,6 +36,10 @@ impl Refs {
     pub fn has(&self, id: Id) -> bool {
         self.by_node.contains_key(&id)
     }
+    /// Every number given out so far, with its element.
+    pub fn all(&self) -> Vec<(usize, Id)> {
+        self.nodes.iter().enumerate().map(|(i, &id)| (self.base + i + 1, id)).collect()
+    }
     pub fn node(&self, n: usize) -> Option<Id> {
         self.nodes.get(n.checked_sub(self.base + 1)?).copied()
     }

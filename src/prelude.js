@@ -568,6 +568,7 @@ const styleProxy = (read, write) => new Proxy(new CSSStyleDeclaration(read, writ
   has: () => true,
 });
 const box = (el) => {
+  if (h.geometry()) return new DOMRect(...(el.isConnected && h.rect(ID(el)) || []));
   const shown = el.isConnected && !h.hidden(ID(el));
   return new DOMRect(0, 0, shown ? 100 : 0, shown ? 20 : 0);
 };
@@ -658,16 +659,29 @@ class Element extends Node {
   getBoundingClientRect() { return box(this); }
   getClientRects() { const b = box(this); return b.width ? [b] : []; }
   checkVisibility() { return box(this).width > 0; }
-  scrollIntoView() {} scroll() {} scrollTo() {} scrollBy() {}
+  // Moves the window just far enough, and only if it has to.
+  scrollIntoView(o) {
+    if (!h.geometry()) return;
+    const b = box(this), [w, t] = h.view(), [x, y] = h.scroll();
+    const block = o && o.block || (o === false ? 'end' : 'start');
+    const seen = b.top >= 0 && b.bottom <= t && b.left >= 0 && b.right <= w;
+    if (seen && block === 'nearest') return;
+    scrollWindow(b.left >= 0 && b.right <= w ? x : x + b.left, y + (block === 'center' ? b.top - (t - b.height) / 2 : block === 'end' ? b.bottom - t : block === 'nearest' && b.bottom > t ? b.bottom - t : b.top));
+  }
+  scrollIntoViewIfNeeded() { const b = box(this), [w, t] = h.view(); if (b.top < 0 || b.bottom > t || b.left < 0 || b.right > w) this.scrollIntoView({ block: 'center' }); }
+  scroll() {} scrollTo() {} scrollBy() {}
   setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; }
   animate() { const a = new EventTarget(); Object.assign(a, { finished: Promise.resolve(a), playState: 'finished', cancel() {}, play() {}, pause() {}, finish() {} }); setTimeout(() => { if (a.onfinish) a.onfinish(new Event('finish')); a.dispatchEvent(new Event('finish')); }); return a; }
   getAnimations() { return []; }
   requestFullscreen() { return Promise.reject(new TypeError('Fullscreen is not available')); }
 }
-['scrollTop', 'scrollLeft'].forEach((k) => Object.defineProperty(Element.prototype, k, { value: 0, writable: true }));
-['clientWidth', 'scrollWidth', 'offsetWidth'].forEach((k) => Object.defineProperty(Element.prototype, k, { get() { return this === document.documentElement || this === document.body ? 1280 : box(this).width; }, configurable: true }));
-['clientHeight', 'scrollHeight', 'offsetHeight'].forEach((k) => Object.defineProperty(Element.prototype, k, { get() { return this === document.documentElement || this === document.body ? 800 : box(this).height; }, configurable: true }));
-['clientTop', 'clientLeft', 'offsetTop', 'offsetLeft'].forEach((k) => Object.defineProperty(Element.prototype, k, { get: () => 0, configurable: true }));
+const isRoot = (el) => el === document.documentElement || el === document.body;
+['scrollTop', 'scrollLeft'].forEach((k, i) => Object.defineProperty(Element.prototype, k, { configurable: true, get() { return this === document.documentElement ? h.scroll()[1 - i] : 0; }, set(v) { if (this === document.documentElement) { const s = h.scroll(); s[1 - i] = Number(v) || 0; scrollWindow(...s); } } }));
+['clientWidth', 'scrollWidth', 'offsetWidth'].forEach((k) => Object.defineProperty(Element.prototype, k, { get() { return isRoot(this) ? k === 'scrollWidth' && h.pageSize()?.[0] || h.view()[0] : Math.round(box(this).width); }, configurable: true }));
+['clientHeight', 'scrollHeight', 'offsetHeight'].forEach((k) => Object.defineProperty(Element.prototype, k, { get() { return isRoot(this) ? k !== 'clientHeight' && h.pageSize()?.[1] || h.view()[1] : Math.round(box(this).height); }, configurable: true }));
+['clientTop', 'clientLeft'].forEach((k) => Object.defineProperty(Element.prototype, k, { get: () => 0, configurable: true }));
+// Every offsetParent here is the body, so offsets are positions on the page.
+['offsetTop', 'offsetLeft'].forEach((k, i) => Object.defineProperty(Element.prototype, k, { get() { return h.geometry() ? Math.round((i ? box(this).x : box(this).y) + h.scroll()[1 - i]) : 0; }, configurable: true }));
 define(Element.prototype, ChildNode); define(Element.prototype, ParentNode); define(Element.prototype, byQuery);
 
 let focused = null;
@@ -769,8 +783,18 @@ anchor.prototype.toString = function () { return this.href; };
 element('HTMLAreaElement', 'area', 'u:href s:target s:alt', urlParts);
 element('HTMLScriptElement', 'script', 'u:src s:type b:async b:defer s:charset s:crossOrigin s:integrity b:noModule', { get text() { return this.textContent; }, set text(v) { this.textContent = v; } }).supports = (t) => ['classic', 'module', 'importmap'].includes(t);
 element('HTMLLinkElement', 'link', 'u:href s:rel s:type s:media s:as s:crossOrigin s:integrity b:disabled', { get sheet() { return null; }, get relList() { return new DOMTokenList(this, 'rel'); } });
-class CSSStyleSheet { constructor() { this.cssRules = []; this.disabled = false; } insertRule(r, i = 0) { this.cssRules.splice(i, 0, { cssText: r }); return i; } deleteRule(i) { this.cssRules.splice(i, 1); } replaceSync() {} replace() { return Promise.resolve(this); } get rules() { return this.cssRules; } }
-element('HTMLStyleElement', 'style', 's:type s:media', { get sheet() { return lazy(this, 'sheet', () => new CSSStyleSheet()); } });
+class CSSStyleSheet {
+  constructor() { this.cssRules = []; this.disabled = false; }
+  // Frameworks add rules this way in production, so they count like written ones.
+  changed() { if (this.ownerNode) h.rules(ID(this.ownerNode), this.cssRules.map((r) => r.cssText).join('\n')); }
+  insertRule(r, i = 0) { this.cssRules.splice(i, 0, { cssText: String(r), selectorText: String(r).split('{')[0].trim() }); this.changed(); return i; }
+  deleteRule(i) { this.cssRules.splice(i, 1); this.changed(); }
+  addRule(s, r, i = this.cssRules.length) { this.insertRule(`${s} { ${r} }`, i); return -1; }
+  replaceSync(css) { this.cssRules = [{ cssText: String(css) }]; this.changed(); }
+  replace(css) { this.replaceSync(css); return Promise.resolve(this); }
+  get rules() { return this.cssRules; }
+}
+element('HTMLStyleElement', 'style', 's:type s:media', { get sheet() { return lazy(this, 'sheet', () => Object.assign(new CSSStyleSheet(), { ownerNode: this })); } });
 const img = element('HTMLImageElement', 'img', 'u:src s:alt s:srcset s:sizes s:loading s:decoding s:crossOrigin n:width n:height', { get complete() { return true; }, get naturalWidth() { return this.width || 100; }, get naturalHeight() { return this.height || 100; }, get currentSrc() { return this.src; }, decode: () => Promise.resolve() });
 const imgSrc = Object.getOwnPropertyDescriptor(img.prototype, 'src');
 Object.defineProperty(img.prototype, 'src', { ...imgSrc, set(v) { imgSrc.set.call(this, v); setTimeout(() => this.dispatchEvent(new Event('load'))); } });
@@ -952,7 +976,7 @@ class Document extends Node {
   get hidden() { return false; } get visibilityState() { return 'visible'; }
   get scripts() { return live(() => h.queryAll(0, 'script')); } get forms() { return live(() => h.queryAll(0, 'form')); }
   get images() { return live(() => h.queryAll(0, 'img')); } get links() { return live(() => h.queryAll(0, 'a[href]')); }
-  get styleSheets() { return []; } get all() { return live(() => h.queryAll(0, '*')); }
+  get styleSheets() { return Array.from(this.querySelectorAll('style'), (s) => s.sheet); } get all() { return live(() => h.queryAll(0, '*')); }
   get scrollingElement() { return this.documentElement; }
   get implementation() { return { createHTMLDocument: (t = '') => new DOMParser().parseFromString(`<title>${t}</title>`, 'text/html'), createDocument: (_, name) => { const d = new DOMParser().parseFromString('', 'text/html'); if (name) d.documentElement.replaceWith(document.createElement(name)); return d; }, createDocumentType: () => document.doctype, hasFeature: () => true }; }
   createElement(tag, o) {
@@ -988,7 +1012,7 @@ class Document extends Node {
   open() { return this; } close() {}
   execCommand() { return false; } queryCommandSupported() { return false; }
   getSelection() { return selection; }
-  elementFromPoint() { return null; } elementsFromPoint() { return []; }
+  elementFromPoint(x, y) { return wrap(h.at(Number(x), Number(y))[0]); } elementsFromPoint(x, y) { return wrapAll(h.at(Number(x), Number(y))); }
   exitFullscreen() { return Promise.resolve(); }
   startViewTransition(f) { const p = Promise.resolve(f && f()); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
 }
@@ -1051,7 +1075,9 @@ class Range {
   setStartBefore(n) { this.setStart(n.parentNode, 0); } setEndAfter(n) { this.setEnd(n.parentNode, 0); }
   collapse() {} detach() {} cloneRange() { return Object.assign(new Range(), this); }
   createContextualFragment(html) { const f = wrap(h.fragment(ID(document.body), String(html))); f.querySelectorAll('script').forEach((x) => fresh.add(x)); return f; }
-  getBoundingClientRect() { return new DOMRect(); } getClientRects() { return []; }
+  // To the nearest element: positions within a line of text are not tracked.
+  getBoundingClientRect() { const n = this.node || this.startContainer; const el = n.nodeType === 1 ? n : n.parentElement; return el ? box(el) : new DOMRect(); }
+  getClientRects() { const b = this.getBoundingClientRect(); return b.width ? [b] : []; }
   toString() { return ''; }
 }
 const selection = { rangeCount: 0, isCollapsed: true, anchorNode: null, focusNode: null, type: 'None', removeAllRanges() {}, addRange() {}, getRangeAt: () => new Range(), collapse() {}, toString: () => '' };
@@ -1472,14 +1498,29 @@ const crypto = {
 };
 const navigator = { userAgent: h.userAgent(), appName: 'Netscape', appVersion: '5.0', product: 'Gecko', platform: 'Netrai', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: true, doNotTrack: null, plugins: [], mimeTypes: [], sendBeacon(u, b) { fetch(u, { method: 'POST', body: b, mode: 'no-cors' }).catch(() => {}); return true; }, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) } };
 const CSS = { supports: () => true, escape: (s) => String(s).replace(/^-?\d|[^\w\u0080-\uffff-]/g, (c, i) => i === 0 && /\d/.test(c) ? c.replace(/\d/, (d) => `\\3${d} `) : '\\' + c) };
+const computed = (el) => {
+  const id = ID(el), read = (k) => h.css(id, k) || '';
+  const own = { getPropertyValue: (k) => read(String(k)), getPropertyPriority: () => '', length: 0, item: () => '', cssText: '' };
+  return new Proxy(own, { get: (t, k) => k in t || typeof k === 'symbol' ? t[k] : read(kebab(k)), set: () => true });
+};
+const scrollWindow = (x, y) => {
+  const was = h.scroll().join();
+  h.scrollTo(Number(x) || 0, Number(y) || 0);
+  if (h.scroll().join() !== was) setTimeout(() => document.dispatchEvent(new Event('scroll', { bubbles: true })));
+};
+const scrollArgs = (x, y) => typeof x === 'object' && x ? [x.left, x.top] : [x, y];
+const scroll = (...a) => { const [x, y] = scrollArgs(...a), s = h.scroll(); scrollWindow(x ?? s[0], y ?? s[1]); };
 expose({
+  get innerWidth() { return h.view()[0]; }, get innerHeight() { return h.view()[1]; }, get outerWidth() { return h.view()[0]; }, get outerHeight() { return h.view()[1]; }, get devicePixelRatio() { return h.view()[2]; },
+  get scrollX() { return h.scroll()[0]; }, get scrollY() { return h.scroll()[1]; }, get pageXOffset() { return h.scroll()[0]; }, get pageYOffset() { return h.scroll()[1]; },
+  scroll, scrollTo: scroll, scrollBy(...a) { const [x, y] = scrollArgs(...a), s = h.scroll(); scrollWindow(s[0] + (Number(x) || 0), s[1] + (Number(y) || 0)); },
   structuredClone: (v) => clone(v, new Map()), MessagePort, MessageChannel, BroadcastChannel, IntersectionObserverEntry, ResizeObserverEntry, IntersectionObserver, ResizeObserver, PerformanceObserver, performance, console, crypto, navigator, CSS,
   matchMedia: (media) => Object.assign(new EventTarget(), { media, matches: h.media(String(media)), addListener() {}, removeListener() {}, onchange: null }),
-  getComputedStyle: (el) => styleProxy(() => { const own = el.getAttribute('style') || ''; return h.hidden(ID(el)) ? 'display: none; ' + own : 'display: block; visibility: visible; opacity: 1; position: static; ' + own; }, () => {}),
+  getComputedStyle: (el) => h.geometry() ? computed(el) : styleProxy(() => { const own = el.getAttribute('style') || ''; return h.hidden(ID(el)) ? 'display: none; ' + own : 'display: block; visibility: visible; opacity: 1; position: static; ' + own; }, () => {}),
   getSelection: () => selection,
-  innerWidth: 1280, innerHeight: 800, outerWidth: 1280, outerHeight: 800, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, screenX: 0, screenY: 0,
-  screen: { width: 1280, height: 800, availWidth: 1280, availHeight: 800, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } },
-  scroll() {}, scrollTo() {}, scrollBy() {}, focus() {}, blur() {}, stop() {}, print() {},
+  screenX: 0, screenY: 0,
+  screen: { get width() { return h.view()[0]; }, get height() { return h.view()[1]; }, get availWidth() { return h.view()[0]; }, get availHeight() { return h.view()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } },
+  focus() {}, blur() {}, stop() {}, print() {},
 alert(m) { h.log('dialog', `alert: ${m}`); },
   confirm(m) { const yes = h.accept(); h.log('dialog', `confirm: ${m} (answered ${yes ? 'OK' : 'Cancel'})`); return yes; },
   prompt(m, d = '') { const v = h.accept() ? String(d) : null; h.log('dialog', `prompt: ${m} (answered ${v === null ? 'Cancel' : JSON.stringify(v)})`); return v; },

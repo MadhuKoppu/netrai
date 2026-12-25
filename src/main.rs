@@ -2,6 +2,7 @@ mod dom;
 mod extract;
 mod job;
 mod js;
+mod layout;
 mod mcp;
 mod net;
 mod page;
@@ -15,7 +16,8 @@ use extract::Mode;
 use js::{Limits, Storage};
 use session::Session;
 use net::Net;
-use page::{Outcome, Tab};
+use layout::View;
+use page::{Outcome, Picture, Tab};
 use proof::Verdict;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -100,6 +102,31 @@ enum Command {
         #[arg(long, value_name = "CODE")]
         eval: Option<String>,
     },
+    /// Save a picture of a page as a PNG
+    Shot {
+        url: String,
+        /// Where to save it
+        #[arg(short, long, default_value = "page.png", value_name = "FILE")]
+        output: String,
+        /// The whole page, not just the first screenful
+        #[arg(long)]
+        full: bool,
+        /// Only the first element that a CSS selector matches
+        #[arg(long, value_name = "SELECTOR", conflicts_with = "full")]
+        select: Option<String>,
+        /// Number the controls as in a snapshot, and print that snapshot
+        #[arg(long)]
+        labels: bool,
+        /// Window size
+        #[arg(long, default_value = "1280x800", value_name = "WxH", value_parser = size)]
+        size: (u32, u32),
+        /// Pixels per CSS pixel
+        #[arg(long, default_value_t = 1.0)]
+        scale: f32,
+        /// Wait for a CSS selector to match first
+        #[arg(long, value_name = "SELECTOR")]
+        wait_for: Option<String>,
+    },
     /// Check whether quotes are really on a page
     Prove {
         url: String,
@@ -118,6 +145,11 @@ enum Command {
     },
     /// Serve the Model Context Protocol on stdin and stdout
     Mcp,
+}
+
+fn size(s: &str) -> Result<(u32, u32), String> {
+    let parts = s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+    parts.filter(|(w, h)| (50..=8000).contains(w) && (50..=8000).contains(h)).ok_or("give a size such as 1280x800, from 50 to 8000".into())
 }
 
 fn limits(c: &Common) -> Result<Limits, String> {
@@ -234,6 +266,29 @@ fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Opt
             for w in t.warnings() {
                 eprintln!("netrai: warning: {w}");
             }
+            if o != Outcome::Ok {
+                eprintln!("netrai: outcome: {} (HTTP {})", o.name(), t.status());
+            }
+            Ok(read_code(o))
+        }
+        Command::Shot { url, output, full, select, labels, size, scale, wait_for } => {
+            watchdog(hard + Duration::from_secs(30), &url);
+            let mut t = Tab::new(net.clone(), storage.clone(), lim);
+            t.view = View { width: size.0, height: size.1, scale: scale.clamp(0.25, 4.0) };
+            t.geometry = true;
+            t.open(&url)?;
+            if let Some(s) = wait_for {
+                let limit = t.limits.timeout;
+                if !t.wait(Some(&s), None, limit)? {
+                    eprintln!("netrai: nothing matched {s}");
+                }
+            }
+            let png = t.picture(&Picture { full, selector: select, control: None, labels })?;
+            std::fs::write(&output, &png).map_err(|e| format!("cannot write {output}: {e}"))?;
+            if labels {
+                print!("{}", t.snapshot());
+            }
+            let o = t.outcome();
             if o != Outcome::Ok {
                 eprintln!("netrai: outcome: {} (HTTP {})", o.name(), t.status());
             }

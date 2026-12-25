@@ -1,6 +1,7 @@
 //! A browsing session: navigation, actions, and what became of each page.
 
 use crate::extract::{self, Mode, Refs};
+use crate::layout::{Rect, View};
 use crate::js::{Exchange, Limits, Nav, Storage, World};
 use crate::net::{Initiator, Net, Request, Response};
 use crate::proof::{self, Proof};
@@ -57,6 +58,9 @@ pub struct Tab {
     frames: Vec<(Id, String, Tab)>,
     framed: bool,
     pub limits: Limits,
+    pub view: View,
+    /// Lay pages out for their scripts as they load, not just for pictures.
+    pub geometry: bool,
     world: Option<World>,
     refs: Refs,
     last: String,
@@ -80,7 +84,7 @@ impl Tab {
     pub fn new(net: Arc<Net>, storage: Storage, limits: Limits) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Tab { net, storage, id, frames: vec![], framed: false, limits, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
+        Tab { net, storage, id, frames: vec![], framed: false, limits, view: View::default(), geometry: false, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
     }
 
     pub fn world(&self) -> Result<&World, String> {
@@ -121,7 +125,7 @@ impl Tab {
             self.reset();
             // Drop the old page first, so two never hold memory at once.
             self.world = None;
-            let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), self.id, entries, index, now)?;
+            let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), self.id, entries, index, now, self.view, self.geometry)?;
             w.boot(&self.limits, start);
             self.settled = calm(&w, &self.limits, start);
             let asked = w.host.borrow_mut().nav.take();
@@ -155,10 +159,12 @@ impl Tab {
         };
         let mut t = Tab::new(self.net.clone(), self.storage.clone(), self.limits);
         t.framed = true;
+        t.view = self.view;
+        t.geometry = self.geometry;
         t.refs = Refs::from(self.refs.base + FRAME_STEP * (self.frames.len() + 1));
         match inline {
             Some(html) => {
-                let w = World::new(&html, base.clone(), base.to_string(), self.net.clone(), self.storage.clone(), t.id, vec![base.to_string()], 0, self.net.epoch_ms as f64)?;
+                let w = World::new(&html, base.clone(), base.to_string(), self.net.clone(), self.storage.clone(), t.id, vec![base.to_string()], 0, self.net.epoch_ms as f64, t.view, t.geometry)?;
                 let start = Instant::now();
                 w.boot(&t.limits, start);
                 t.settled = calm(&w, &t.limits, start);
@@ -405,6 +411,42 @@ impl Tab {
         Ok(proof::check(&self.world()?.host.borrow().dom, quote))
     }
 
+    /// A PNG of the window, the whole page or one element.
+    pub fn picture(&mut self, what: &Picture) -> Result<Vec<u8>, String> {
+        let element = match (&what.selector, what.control) {
+            (Some(s), _) => {
+                let s = Selector::parse(s)?;
+                Some(s.first(&self.world()?.host.borrow().dom, DOC).ok_or("nothing on the page matches that selector")?)
+            }
+            (None, Some(n)) if self.inner(n).is_some() => return Err("controls inside a frame cannot be pictured on their own; take the whole page".into()),
+            (None, Some(n)) => Some(self.target(n)?),
+            _ => None,
+        };
+        let marks = if what.labels {
+            self.snapshot();
+            self.refs.all()
+        } else {
+            vec![]
+        };
+        let mut h = self.world()?.host.borrow_mut();
+        let l = h.layout().ok_or("this page could not be laid out")?;
+        let area = match element {
+            Some(id) => l.rect(id).filter(|r| r.width >= 1.0 && r.height >= 1.0).ok_or("that element takes up no space on the page")?,
+            None if what.full => l.whole(),
+            None => l.window(),
+        };
+        // Whole pixels, so that edges are not blended with what is next to them.
+        let (x, y) = (area.x.floor(), area.y.floor());
+        let area = Rect { x, y, width: (area.x + area.width).ceil() - x, height: (area.y + area.height).ceil() - y };
+        l.label(&marks);
+        let png = l.png(area);
+        if !marks.is_empty() {
+            // The labels are not part of the page.
+            h.dom.version += 1;
+        }
+        png
+    }
+
     pub fn later(&self) -> Option<f64> {
         self.world.as_ref()?.later()
     }
@@ -460,6 +502,16 @@ impl Tab {
         });
         classify(self.status, &extract::title(&h.dom), &text, h.url.path(), has_password, found(CHALLENGE), self.settled)
     }
+}
+
+#[derive(Debug, Default)]
+pub struct Picture {
+    pub full: bool,
+    pub selector: Option<String>,
+    /// A control's number in the snapshot.
+    pub control: Option<usize>,
+    /// Draw the snapshot's numbers over the controls.
+    pub labels: bool,
 }
 
 const CHALLENGE: &str = "#challenge-form, #challenge-running, #cf-challenge-running, .cf-turnstile, #px-captcha, script[src*='/cdn-cgi/challenge-platform/'], iframe[src*='captcha-delivery.com'], #challenge-container, script[src*='awswaf.com']";

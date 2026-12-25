@@ -2,6 +2,7 @@
 
 use crate::dom::{DOC, Data, Dom, HTML_NS, Id};
 use crate::extract;
+use crate::layout::{Assets, Layout, Rect, View};
 use crate::net::{Initiator, Net, Request, Response, USER_AGENT};
 use crate::selector::Selector;
 use base64::{Engine, prelude::BASE64_STANDARD as B64};
@@ -27,6 +28,9 @@ const PRELUDE: &str = include_str!("prelude.js");
 const SCRIPT_BUDGET: Duration = Duration::from_secs(10);
 const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
 const MAX_LOG: usize = 500;
+/// Longest to wait for images and fonts before drawing without them.
+const LAYOUT_WAIT: Duration = Duration::from_secs(12);
+const SCRIPT_LAYOUT: Duration = Duration::from_secs(3);
 
 pub type Storage = Rc<RefCell<HashMap<(String, String), BTreeMap<String, String>>>>;
 type Fetched = Result<Response, String>;
@@ -76,6 +80,14 @@ pub struct Host {
     send: Sender<(u32, Fetched)>,
     prefetched: HashMap<String, JoinHandle<Fetched>>,
     imports: Vec<(String, String)>,
+    pub view: View,
+    pub scroll: (f64, f64),
+    /// Give scripts real positions and styles. Costs a layout after each change.
+    pub geometry: bool,
+    assets: Arc<Assets>,
+    laid: Option<(u64, View, Option<Layout>)>,
+    /// Real time that page scripts have spent on layout.
+    laying: Duration,
 }
 
 pub type Shared = Rc<RefCell<Host>>;
@@ -84,6 +96,44 @@ impl Host {
     pub fn base(&self) -> Url {
         let href = self.dom.descendants(DOC).into_iter().find_map(|n| (self.dom.tag(n) == "base").then(|| self.dom.attr(n, "href")).flatten());
         href.and_then(|h| self.url.join(h).ok()).unwrap_or_else(|| self.url.clone())
+    }
+
+    /// The page laid out as it stands now. None if it cannot be.
+    pub fn layout(&mut self) -> Option<&mut Layout> {
+        let now = self.dom.version;
+        if self.laid.as_ref().is_none_or(|l| (l.0, l.1) != (now, self.view)) {
+            let start = Instant::now();
+            self.laid = None;
+            let l = Layout::new(&self.dom, &self.base(), &self.assets, self.view, self.scroll, LAYOUT_WAIT);
+            self.laying += start.elapsed();
+            self.laid = Some((now, self.view, l));
+        }
+        self.laid.as_mut()?.2.as_mut()
+    }
+
+    /// For page scripts, which may ask after every change: past a point, old answers will do.
+    fn geometry(&mut self) -> Option<&mut Layout> {
+        if !self.geometry {
+            return None;
+        }
+        if self.laying > SCRIPT_LAYOUT && self.laid.as_ref().is_some_and(|l| l.2.is_some()) {
+            return self.laid.as_mut()?.2.as_mut();
+        }
+        self.layout()
+    }
+
+    /// Forget what page scripts spent, so that an outside caller gets fresh answers.
+    pub fn fresh(&mut self) {
+        self.laying = Duration::ZERO;
+    }
+
+    pub fn scroll_to(&mut self, x: f64, y: f64) {
+        let view = self.view;
+        let Some(l) = self.layout() else { return };
+        let (w, h) = l.size();
+        let to = (x.clamp(0.0, w - view.width as f64), y.clamp(0.0, h - view.height as f64));
+        l.scroll(to);
+        self.scroll = to;
     }
 
     pub fn note(&mut self, level: &str, text: &str) {
@@ -184,10 +234,16 @@ pub struct World {
 
 impl World {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(html: &str, url: Url, referrer: String, net: Arc<Net>, storage: Storage, tab: u64, entries: Vec<String>, index: usize, now: f64) -> Result<World, String> {
+    pub fn new(html: &str, url: Url, referrer: String, net: Arc<Net>, storage: Storage, tab: u64, entries: Vec<String>, index: usize, now: f64, view: View, geometry: bool) -> Result<World, String> {
         let (send, recv) = channel();
         let host = Rc::new(RefCell::new(Host {
             dom: Dom::parse(html),
+            assets: Assets::new(net.clone(), &url),
+            view,
+            scroll: (0.0, 0.0),
+            geometry,
+            laid: None,
+            laying: Duration::ZERO,
             url,
             referrer,
             net,
@@ -425,6 +481,10 @@ impl World {
 
     fn deliver(&self, id: u32, r: Fetched) {
         let asked = self.host.borrow_mut().pending.remove(&id);
+        if let Some((_, url, _)) = asked.as_ref().filter(|a| a.2 == "style") {
+            // Pictures need the same stylesheets.
+            self.host.borrow().assets.put(url, r.as_ref().ok().filter(|r| r.ok()).map(|r| &r.body[..]));
+        }
         if let Some((method, url, kind)) = asked.filter(|a| a.2 != "style") {
             self.host.borrow_mut().record(&method, &url, &kind, &r);
         }
@@ -636,8 +696,22 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
     def!("media", |_h, q: String| crate::style::media(&q));
     // A failed load is remembered, so that a proof can say it is less certain.
     def!("sheet", |h, id: Id, css: Option<String>| {
+        h.dom.version += 1;
         h.dom.sheets.insert(id, css.map(|c| crate::style::Sheet::parse(&c)));
     });
+    def!("rules", |h, id: Id, css: String| {
+        h.dom.version += 1;
+        h.dom.rules.insert(id, css);
+    });
+    let list = |r: Rect| vec![r.x, r.y, r.width, r.height];
+    def!("geometry", |h| h.geometry);
+    def!("rect", |h, id: Id| h.geometry().and_then(|l| l.rect(id)).map(list));
+    def!("css", |h, id: Id, property: String| h.geometry().and_then(|l| l.style(id, &property)));
+    def!("at", |h, x: f64, y: f64| h.geometry().map(|l| l.at(x, y)).unwrap_or_default());
+    def!("pageSize", |h| h.geometry().map(|l| l.size()).map(|(w, h)| vec![w, h]));
+    def!("view", |h| vec![h.view.width as f64, h.view.height as f64, h.view.scale as f64]);
+    def!("scroll", |h| vec![h.scroll.0, h.scroll.1]);
+    def!("scrollTo", |h, x: f64, y: f64| if h.geometry { h.scroll_to(x, y) });
     def!("hidden", |h, id: Id| crate::style::is_hidden(&h.dom, id));
     def!("getAttr", |h, id: Id, k: String| h.dom.attr(id, &k).map(String::from));
     def!("setAttr", |h, id: Id, k: String, v: String| h.dom.set_attr(id, &k, &v));
@@ -673,6 +747,7 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
             return None;
         }
         let root = h.dom.create_fragment();
+        h.dom.version += 1;
         h.dom.el_mut(id)?.shadow = Some(root);
         Some(root)
     });
@@ -710,14 +785,17 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
 
     def!("value", |h, id: Id| h.dom.value(id));
     def!("setValue", |h, id: Id, v: String| {
+        h.dom.version += 1;
         h.dom.values.insert(id, v);
     });
     def!("checked", |h, id: Id| h.dom.is_checked(id));
     def!("setChecked", |h, id: Id, on: bool| {
+        h.dom.version += 1;
         h.dom.checks.insert(id, on);
     });
     def!("selectedOption", |h, id: Id| h.dom.selected_option(id));
     def!("resetValue", |h, id: Id| {
+        h.dom.version += 1;
         h.dom.values.remove(&id);
         for n in h.dom.descendants(id).into_iter().chain([id]) {
             h.dom.checks.remove(&n);
