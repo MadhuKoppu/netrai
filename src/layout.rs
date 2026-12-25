@@ -169,6 +169,12 @@ pub struct Layout {
     view: View,
 }
 
+/// Without fonts a page is drawn with no text at all, which would mislead.
+pub fn check_fonts() -> Result<(), String> {
+    let found = quietly(|| fontique::Collection::new(Default::default()).family_names().next().is_some()).unwrap_or(false);
+    if found { Ok(()) } else { Err("no fonts were found on this computer, so pictures would have no text (on Linux, install fontconfig and a font such as DejaVu)".into()) }
+}
+
 /// What the renderer's own defaults leave out, sized as Chrome sizes it.
 const EXTRA_CSS: &str = r#"
 slot { display: contents }

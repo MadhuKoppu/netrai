@@ -490,6 +490,7 @@ impl Tab {
 
     /// A PNG of the window, the whole page or one element.
     pub fn picture(&mut self, what: &Picture) -> Result<Vec<u8>, String> {
+        crate::layout::check_fonts()?;
         let element = match (&what.selector, what.control) {
             (Some(s), _) => {
                 let s = Selector::parse(s)?;

@@ -1491,6 +1491,7 @@ dependencies = [
  "blitz-traits",
  "clap",
  "encoding_rs",
+ "fontique",
  "getrandom 0.4.4",
  "html5ever",
  "httpdate",

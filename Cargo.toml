@@ -20,6 +20,8 @@ blitz-paint = "=0.3.0-beta.8"
 blitz-traits = "=0.3.0-beta.8"
 clap = { version = "4.6.10", features = ["derive"] }
 encoding_rs = "0.8.44"
+# Finds the fontconfig library when a page is first drawn, so building and reading do not need it.
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 getrandom = "0.4.4"
 html5ever = "0.40.1"
 httpdate = "1.0.4"

@@ -49,6 +49,8 @@ Download a binary from [Releases](https://github.com/MadhuKoppu/netrai/releases)
 cargo install --git https://github.com/MadhuKoppu/netrai
 ```
 
+On a bare Linux server or container, pictures and Playwright also need `fontconfig` and a font, for example `apt install fontconfig fonts-dejavu-core`. Reading and proving do not.
+
 ## Give it to your AI assistant
 
 **As a skill.** If your assistant loads skills from a folder, copy [`skills/netrai`](skills/netrai) into it, or write the file from the program:

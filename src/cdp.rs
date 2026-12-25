@@ -958,6 +958,9 @@ fn client(mut s: TcpStream, address: &str, net: Arc<Net>, session: Option<String
 pub fn serve(port: u16, net: Arc<Net>, session: Option<String>, limits: Limits, stack: usize) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("cannot listen on port {port}: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?.to_string();
+    if let Err(e) = crate::layout::check_fonts() {
+        eprintln!("netrai: {e}");
+    }
     println!("Netrai is listening on http://{address}");
     let _ = std::io::stdout().flush();
     for s in listener.incoming().flatten() {
