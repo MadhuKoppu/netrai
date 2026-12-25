@@ -1,6 +1,29 @@
 # What has been tried
 
-Checked on 25 December 2026 with version 0.1.0 on Linux x64. This is a small sample, not a benchmark. Analytics and advertising hosts were blocked by the test machine's network, which may flatter the timings.
+Checked on 25 December 2026 on Linux x64: the quote checks, hostile pages and speed with version 0.2.0, the rest with 0.1.0. This is a small sample, not a benchmark. Analytics and advertising hosts were blocked by the test machine's network, which may flatter the timings.
+
+## Can the quote check be fooled?
+
+Yes, and version 0.1.0 often was. We wrote 56 pages meant to trick it, and it got 20 right. White text on white passed as visible, crossed-out prices passed without a word, "(1,200)" matched "1,200", and part of a Chinese sentence was called absent.
+
+Version 0.2.0 gets all 56 right, and 15 more added since. They were used to build it, so this shows that known tricks are covered and says little about unknown ones. All of them are in [tests/traps.txt](tests/traps.txt).
+
+The other mistake would be to call honest text hidden. To check that, 6 to 14 passages that Chrome was showing on each of 18 public pages (252 in all, from Wikipedia, MDN, GOV.UK, IKEA, crates.io and others) were given to `prove`:
+
+| Answer | Passages |
+| --- | --- |
+| `visible` | 239, seven of them with a caution |
+| `altered` | 2 |
+| `absent` | 10, most from lists that had changed between the two visits |
+| `hidden` | 1, a product name that this visit had only as the description of a hidden picture |
+
+Five more pages were left out because one of the two browsers was turned away.
+
+## Hostile pages
+
+About 60 pages that try to crash, hang or fill up a browser: endless scripts and downloads, a small file that unpacks to 1.5 GB, 200,000 nested tags, huge pictures, frames inside themselves. None crashed Netrai or got past its limits on time. Version 0.1.0 hung on deeply nested tags until its time limit; 0.2.0 reads the first few thousand levels and says that it stopped. About 10,000 randomly damaged pages caused no crash and no hang.
+
+A 20 MB page of plain text takes up to 2.7 GB of memory to prove or draw.
 
 ## Reading public pages
 
@@ -79,12 +102,14 @@ Wikipedia, Hacker News and example.com were drawn by Netrai and by Chrome and co
 
 ## Speed and memory next to Chrome
 
-The demo shop in [examples/shop.html](examples/shop.html), from a local server, starting a new process every time. Median of seven runs for Netrai and five for Chrome 159 (headless, with virtual time so that it need not wait for the page's timer either).
+The demo shop in [examples/shop.html](examples/shop.html), from a local server, starting a new process every time. Median of fifteen runs for Netrai and five for Chrome 159 (headless, with virtual time so that it need not wait for the page's timer either).
 
 | | Read | Picture |
 | --- | --- | --- |
-| Netrai | 0.03 s, 13 MB peak | 0.07 s, 31 MB peak |
+| Netrai | 0.02 s, 14 MB peak | 0.07 s, 32 MB peak |
 | Chrome | 0.5 s | 0.6 s |
+
+Proving a quote draws the page, and took 0.06 s and 36 MB.
 
 An earlier build without the drawing code, on four small framework apps:
 
