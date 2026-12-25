@@ -46,6 +46,8 @@ pub struct Node {
 #[derive(Debug, Default)]
 pub struct Dom {
     nodes: Vec<Node>,
+    /// Goes up with every change that could move something on screen.
+    pub version: u64,
     /// Form state that has diverged from the markup, as after typing.
     pub values: HashMap<Id, String>,
     pub checks: HashMap<Id, bool>,
@@ -53,6 +55,8 @@ pub struct Dom {
     pub clickable: HashSet<Id>,
     /// Linked stylesheets by their `<link>`; None if one could not be read.
     pub sheets: HashMap<Id, Option<Sheet>>,
+    /// Rules that scripts added to a stylesheet, by its element.
+    pub rules: HashMap<Id, String>,
     /// What each opened `<iframe>` shows, already rendered.
     pub frames: HashMap<Id, String>,
 }
@@ -126,6 +130,7 @@ impl Dom {
     }
 
     pub fn set_attr(&mut self, id: Id, name: &str, value: &str) {
+        self.version += 1;
         if let Some(e) = self.el_mut(id) {
             match e.attrs.iter_mut().find(|(k, _)| k == name) {
                 Some(a) => a.1 = value.into(),
@@ -135,12 +140,14 @@ impl Dom {
     }
 
     pub fn remove_attr(&mut self, id: Id, name: &str) {
+        self.version += 1;
         if let Some(e) = self.el_mut(id) {
             e.attrs.retain(|(k, _)| k != name);
         }
     }
 
     pub fn detach(&mut self, id: Id) {
+        self.version += 1;
         if let Some(p) = self.nodes[id].parent.take() {
             self.nodes[p].children.retain(|&c| c != id);
         }
@@ -166,6 +173,7 @@ impl Dom {
     /// Insert `child` before `before`, or last. Fragments are spliced in.
     /// Returns false when that would create a cycle or `before` is misplaced.
     pub fn insert(&mut self, parent: Id, child: Id, before: Option<Id>) -> bool {
+        self.version += 1;
         if matches!(self.nodes[parent].data, Data::Text(_) | Data::Comment(_) | Data::Doctype(_)) {
             return false;
         }
@@ -219,6 +227,7 @@ impl Dom {
     }
 
     pub fn set_data(&mut self, id: Id, s: &str) {
+        self.version += 1;
         if let Data::Text(t) | Data::Comment(t) = &mut self.nodes[id].data {
             *t = s.into();
         }

@@ -69,19 +69,36 @@ The Lever postings came from one employer. The Workday page's scripts were block
 
 Small apps built with React 19, Vue 3, Svelte 5 and jQuery load, re-render, and respond to typing, clicking and selecting. DOMPurify passes a short check.
 
+## Playwright and Puppeteer
+
+The real `playwright-core` 1.66.1 and `puppeteer-core` 26.3.0, connected to `netrai serve`, pass all 37 checks in [tests/clients](tests/clients). They cover navigation, locators, forms, keyboard and mouse, dialogs, pop-ups, uploads, cookies, contexts, network events, screenshots, and replaying a recorded run. Not supported: intercepting requests, frames inside a page, PDFs.
+
+## Pictures
+
+Wikipedia, Hacker News and example.com were drawn by Netrai and by Chrome and compared by eye. Text, layout, images and colours matched closely. Differences seen: a missing space in the Hacker News header, and no margin beside inline links. This is not a pixel comparison.
+
 ## Speed and memory next to Chrome
 
-Four small framework apps on a local server, five runs each, starting a new process every time.
+The demo shop in [examples/shop.html](examples/shop.html), from a local server, starting a new process every time. Median of seven runs for Netrai and five for Chrome 159 (headless, with virtual time so that it need not wait for the page's timer either).
+
+| | Read | Picture |
+| --- | --- | --- |
+| Netrai | 0.03 s, 13 MB peak | 0.07 s, 31 MB peak |
+| Chrome | 0.5 s | 0.6 s |
+
+An earlier build without the drawing code, on four small framework apps:
+
+
+Five runs each on a local server, starting a new process every time.
 
 | | Median time | Median peak memory |
 | --- | --- | --- |
 | Netrai | 0.05 s | 11 MB |
 | Chrome 159, headless, new profile | 0.5 s | 305 MB |
 
-This is Netrai's best case. Chrome pays its start-up cost on every run here, would share it across pages in real use, and does far more, including drawing the page. Two hundred loads of the same apps through `netrai batch --parallel 8` took 2.3 seconds in one process with a peak of 51 MB.
+This is Netrai's best case. Chrome pays its start-up cost on every run here, would share it across pages in real use, and does far more. Two hundred loads of the same apps through `netrai batch --parallel 8` took 2.3 seconds in one process with a peak of 51 MB.
 
 ## Known gaps
 
 - `Intl` is a stand-in: dates and numbers come out in American English and UTC.
 - Heavy applications such as mail, maps and office suites have not been tried and should be expected to fail.
-- Windows and macOS builds are set up in CI but had not run when this was written.

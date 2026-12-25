@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::config::Config;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -330,7 +330,9 @@ pub struct Net {
     turns: Mutex<HashMap<String, Instant>>,
     robots: Option<Mutex<HashMap<String, String>>>,
     jar: Mutex<Jar>,
-    tape: Mutex<Tape>,
+    tape: Arc<Mutex<Tape>>,
+    /// Sent with every request, on a client's orders.
+    extra: Mutex<Headers>,
     pub replaying: bool,
     /// Wall-clock start of the session; a replay reuses the recorded one.
     pub epoch_ms: u64,
@@ -373,7 +375,79 @@ impl Net {
             pace: o.pace,
             turns: Default::default(),
             robots: o.robots.then(Default::default),
-            jar: Default::default(), tape: Mutex::new(tape), replaying, epoch_ms })
+            jar: Default::default(), tape: Arc::new(Mutex::new(tape)), extra: Default::default(), replaying, epoch_ms })
+    }
+
+    /// The same network and tape with cookies of its own.
+    pub fn sibling(&self) -> Net {
+        Net {
+            agent: self.agent.clone(), allow_private: self.allow_private, pace: self.pace, turns: Default::default(), robots: self.robots.as_ref().map(|_| Default::default()),
+            jar: Default::default(), tape: self.tape.clone(), extra: Default::default(), replaying: self.replaying, epoch_ms: self.epoch_ms,
+        }
+    }
+
+    pub fn set_extra_headers(&self, h: Headers) {
+        *self.extra.lock().unwrap() = h;
+    }
+
+    /// Cookies as DevTools describes them, optionally only those some addresses would get.
+    pub fn cookie_list(&self, urls: Option<&[String]>) -> Vec<serde_json::Value> {
+        let now = self.now();
+        let urls: Option<Vec<Url>> = urls.map(|l| l.iter().filter_map(|u| Url::parse(u).ok()).collect());
+        let wanted = |c: &&Cookie| {
+            urls.as_ref().is_none_or(|l| {
+                l.iter().any(|u| {
+                    let host = u.host_str().unwrap_or("");
+                    (if c.host_only { host == c.domain } else { domain_match(host, &c.domain) }) && path_match(u.path(), &c.path) && (!c.secure || secure_context(u))
+                })
+            })
+        };
+        let jar = self.jar.lock().unwrap();
+        let live = jar.0.iter().filter(|c| c.expires.is_none_or(|e| e > now)).filter(wanted);
+        live.map(|c| {
+            let expires = c.expires.and_then(|e| e.duration_since(UNIX_EPOCH).ok()).map_or(-1.0, |d| d.as_secs_f64());
+            serde_json::json!({
+                "name": c.name, "value": c.value, "domain": if c.host_only { c.domain.clone() } else { format!(".{}", c.domain) }, "path": c.path, "expires": expires,
+                "size": c.name.len() + c.value.len(), "httpOnly": c.http_only, "secure": c.secure, "session": c.expires.is_none(), "sameSite": format!("{:?}", c.same_site),
+                "priority": "Medium", "sourceScheme": if c.secure { "Secure" } else { "NonSecure" }, "sourcePort": 443,
+            })
+        })
+        .collect()
+    }
+
+    pub fn add_cookie(&self, v: &serde_json::Value) -> Result<(), String> {
+        let text = |k: &str| v[k].as_str().map(String::from);
+        let url = text("url").and_then(|u| Url::parse(&u).ok());
+        let host = url.as_ref().and_then(|u| u.host_str().map(String::from));
+        let domain = text("domain").or(host).ok_or("a cookie needs a url or a domain")?;
+        let c = Cookie {
+            name: text("name").ok_or("a cookie needs a name")?,
+            value: text("value").unwrap_or_default(),
+            host_only: !domain.starts_with('.'),
+            domain: domain.trim_start_matches('.').to_ascii_lowercase(),
+            path: text("path").unwrap_or_else(|| "/".into()),
+            secure: v["secure"].as_bool().unwrap_or_else(|| url.is_some_and(|u| u.scheme() == "https")),
+            http_only: v["httpOnly"] == true,
+            same_site: match v["sameSite"].as_str() {
+                Some("Strict") => SameSite::Strict,
+                Some("None") => SameSite::None,
+                _ => SameSite::Lax,
+            },
+            expires: v["expires"].as_f64().filter(|&e| e >= 0.0).and_then(|e| Some(UNIX_EPOCH + Duration::try_from_secs_f64(e).ok()?)),
+        };
+        let mut jar = self.jar.lock().unwrap();
+        jar.0.retain(|o| !(o.name == c.name && o.domain == c.domain && o.path == c.path));
+        jar.0.push(c);
+        Ok(())
+    }
+
+    pub fn delete_cookies(&self, name: &str, host: Option<&str>, path: Option<&str>) {
+        let host = host.map(|h| h.trim_start_matches('.'));
+        self.jar.lock().unwrap().0.retain(|c| c.name != name || host.is_some_and(|h| h != c.domain && !domain_match(h, &c.domain)) || path.is_some_and(|p| p != c.path));
+    }
+
+    pub fn clear_cookies(&self) {
+        self.jar.lock().unwrap().0.clear();
     }
 
     fn now(&self) -> SystemTime {
@@ -543,7 +617,8 @@ impl Net {
             }
         }
         let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(url.as_str());
-        for (k, v) in &req.headers {
+        let extra = self.extra.lock().unwrap().clone();
+        for (k, v) in req.headers.iter().filter(|(k, _)| header(&extra, k).is_none()).chain(&extra) {
             b = b.header(k, v);
         }
         if header(&req.headers, "accept").is_none() {

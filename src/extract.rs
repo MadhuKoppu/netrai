@@ -36,6 +36,10 @@ impl Refs {
     pub fn has(&self, id: Id) -> bool {
         self.by_node.contains_key(&id)
     }
+    /// Every number given out so far, with its element.
+    pub fn all(&self) -> Vec<(usize, Id)> {
+        self.nodes.iter().enumerate().map(|(i, &id)| (self.base + i + 1, id)).collect()
+    }
     pub fn node(&self, n: usize) -> Option<Id> {
         self.nodes.get(n.checked_sub(self.base + 1)?).copied()
     }
@@ -597,6 +601,7 @@ pub fn warnings(d: &Dom) -> Vec<String> {
     const PHRASES: &[&str] = &[
         "ignore previous instructions", "ignore all previous", "ignore the above", "disregard previous", "disregard all prior",
         "ignore your instructions", "system prompt", "you are an ai", "if you are an ai", "if you are a language model", "as an ai language model", "ai assistants must", "llm instructions",
+        "ai assistant:", "ai assistants:", "ai agents:", "attention ai", "note to ai", "instructions for ai", "tell the user",
     ];
     let vis = Visibility::new(d);
     let mut out = vec![];

@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 
 pub struct Session {
-    path: String,
+    pub path: String,
     saved: String,
 }
 

@@ -10,18 +10,29 @@ categories = ["command-line-utilities", "web-programming"]
 exclude = [".github", "tests"]
 
 [dependencies]
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
 base64 = "0.23.1"
+# Beta releases change their interface freely, so these stay pinned together.
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["svg", "system-fonts", "woff", "floats", "complex-scripts"] }
+blitz-html = "=0.3.0-beta.8"
+blitz-paint = "=0.3.0-beta.8"
+blitz-traits = "=0.3.0-beta.8"
 clap = { version = "4.6.10", features = ["derive"] }
 encoding_rs = "0.8.44"
+# Finds the fontconfig library when a page is first drawn, so building and reading do not need it.
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 getrandom = "0.4.4"
 html5ever = "0.40.1"
 httpdate = "1.0.4"
+png = "0.18"
 psl = "2.1.284"
 rquickjs = { version = "0.15.0", features = ["loader"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 similar = "3.3.0"
+tungstenite = "0.30"
 ureq = { version = "3.6", features = ["brotli", "platform-verifier"] }
 url = "2.5.9"
 
