@@ -4,7 +4,8 @@ use crate::extract::{self, Mode, Refs};
 use crate::layout::{Rect, View};
 use crate::js::{Exchange, Limits, Nav, Storage, World};
 use crate::net::{Initiator, Net, Request, Response};
-use crate::proof::{self, Proof};
+use crate::proof::{self, Proof, Verdict};
+use crate::style::Visibility;
 use crate::selector::Selector;
 use crate::dom::{DOC, Id};
 use sha2::{Digest, Sha256};
@@ -262,7 +263,7 @@ impl Tab {
         self.snapshot();
         let found: Vec<Id> = {
             let h = self.world()?.host.borrow();
-            h.dom.descendants(DOC).into_iter().filter(|&n| matches!(h.dom.tag(n), "iframe" | "frame") && self.refs.has(n)).take(8).collect()
+            h.dom.descendants(DOC).into_iter().filter(|&n| matches!(h.dom.tag(n), "iframe" | "frame") && self.refs.has(n) && !self.frames.iter().any(|f| f.0 == n)).take(8).collect()
         };
         for id in found {
             if let Err(e) = self.open_frame(id) {
@@ -484,8 +485,47 @@ impl Tab {
     }
 
     pub fn prove(&mut self, quote: &str) -> Result<Proof, String> {
-        self.embed(Mode::Text);
-        Ok(proof::check(&self.world()?.host.borrow().dom, quote))
+        let mut p = self.find_quote(quote)?;
+        let o = self.outcome();
+        if o != Outcome::Ok && matches!(p.verdict, Verdict::Altered | Verdict::Absent) {
+            p.caution.push(format!("the page was not read normally ({}), so not finding the quote proves little", o.name()));
+        }
+        Ok(p)
+    }
+
+    fn find_quote(&mut self, quote: &str) -> Result<Proof, String> {
+        let own = {
+            let mut h = self.world()?.host.borrow_mut();
+            h.fresh();
+            // Without fonts nothing would show, and everything would seem hidden.
+            let mut l = if crate::layout::check_fonts().is_ok() && h.layout().is_some() { h.lend() } else { None };
+            let p = proof::check(&h.dom, l.as_mut(), quote);
+            h.take_back(l);
+            p
+        };
+        if own.verdict == Verdict::Visible {
+            return Ok(own);
+        }
+        // It may be in a frame. One that cannot be opened leaves the answer as it is.
+        if !self.framed {
+            let last = self.last.clone();
+            let _ = self.open_frames();
+            self.last = last;
+        }
+        let rank = |v: Verdict| [Verdict::Visible, Verdict::Hidden, Verdict::Altered, Verdict::Absent].iter().position(|&x| x == v);
+        let mut best = own;
+        for i in 0..self.frames.len() {
+            let id = self.frames[i].0;
+            let shown = !Visibility::new(&self.world()?.host.borrow().dom).strict().hidden(id);
+            let mut p = self.frames[i].2.find_quote(quote)?;
+            if !shown && p.verdict == Verdict::Visible {
+                p.verdict = Verdict::Hidden;
+            }
+            if rank(p.verdict) < rank(best.verdict) {
+                best = p;
+            }
+        }
+        Ok(best)
     }
 
     /// A PNG of the window, the whole page or one element.

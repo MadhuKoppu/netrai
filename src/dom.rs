@@ -3,7 +3,7 @@
 use crate::style::Sheet;
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::{Attribute, LocalName, Namespace, ParseOpts, QualName, ns, parse_document, parse_fragment};
+use html5ever::{Parser, Attribute, LocalName, Namespace, ParseOpts, QualName, ns, parse_document, parse_fragment};
 use std::borrow::Cow;
 use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -13,6 +13,7 @@ pub type Id = usize;
 pub const DOC: Id = 0;
 
 pub const HTML_NS: &str = "http://www.w3.org/1999/xhtml";
+pub const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ];
@@ -57,6 +58,8 @@ pub struct Dom {
     pub sheets: HashMap<Id, Option<Sheet>>,
     /// Rules that scripts added to a stylesheet, by its element.
     pub rules: HashMap<Id, String>,
+    /// Set when a page was nested so deeply that the rest of it was left unread.
+    pub cut: bool,
     /// What each opened `<iframe>` shows, already rendered.
     pub frames: HashMap<Id, String>,
 }
@@ -70,7 +73,7 @@ impl Dom {
 
     pub fn parse(html: &str) -> Self {
         let sink = Sink::new(Dom::new());
-        parse_document(sink, opts()).one(StrTendril::from(html))
+        feed(parse_document(sink, opts()), html)
     }
 
     fn push(&mut self, data: Data) -> Id {
@@ -322,7 +325,7 @@ impl Dom {
         // The fragment algorithm builds an <html> root inside a fresh fragment.
         let holder = sink.dom.borrow_mut().create_fragment();
         *sink.root.borrow_mut() = Some(holder);
-        *self = parse_fragment(sink, opts(), name, vec![], true).one(StrTendril::from(html));
+        *self = feed(parse_fragment(sink, opts(), name, vec![], true), html);
         debug_assert!(self.len() > base);
         let frag = self.create_fragment();
         for top in self.nodes[holder].children.clone() {
@@ -464,6 +467,25 @@ fn plain(attrs: Vec<Attribute>) -> Vec<(String, String)> {
             (k, a.value.to_string())
         })
         .collect()
+}
+
+/// No real page comes near this, and beyond it every new tag takes the parser longer.
+const MAX_NESTING: usize = 3000;
+
+fn feed(mut p: Parser<Sink>, html: &str) -> Dom {
+    let mut rest = html;
+    while !rest.is_empty() {
+        let (now, later) = rest.split_at(rest.floor_char_boundary(16384));
+        rest = later;
+        p.process(StrTendril::from(now));
+        let mut d = p.tokenizer.sink.sink.dom.borrow_mut();
+        let last = d.nodes.len() - 1;
+        if !rest.is_empty() && std::iter::successors(Some(last), |&n| d.nodes[n].parent).nth(MAX_NESTING).is_some() {
+            d.cut = true;
+            break;
+        }
+    }
+    p.finish()
 }
 
 impl TreeSink for Sink {

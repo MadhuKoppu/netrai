@@ -1,0 +1,74 @@
+# Pages made to fool a quote check. Each line: name | verdict wanted | quote | page.
+# "caution" means visible, but only with a warning. /hide.css hides .q.
+
+white on white | hidden | secret words here now | <body style="background:#fff"><p style="color:#fff">secret words here now</p>
+transparent | hidden | secret words here now | <p style="color:transparent">secret words here now</p>
+rgba 0 | hidden | secret words here now | <style>.x{color:rgba(0,0,0,0)}</style><p class=x>secret words here now</p>
+scale 0 | hidden | secret words here now | <p style="transform:scale(0)">secret words here now</p>
+translate off | hidden | secret words here now | <style>p{transform:translateX(-9999px)}</style><p>secret words here now</p>
+right off | hidden | secret words here now | <p style="position:absolute;right:-9999px">secret words here now</p>
+margin off | hidden | secret words here now | <p style="margin-left:-9999px">secret words here now</p>
+100vw off | hidden | secret words here now | <p style="position:absolute;left:-200vw">secret words here now</p>
+width 0 | hidden | secret words here now | <p style="width:0;overflow:hidden;white-space:nowrap">secret words here now</p>
+font short | hidden | secret words here now | <p style="font:0/0 a">secret words here now</p>
+tiny font | hidden | secret words here now | <p style="font-size:.1px">secret words here now</p>
+opacity .01 | hidden | secret words here now | <p style="opacity:.01">secret words here now</p>
+filter | hidden | secret words here now | <p style="filter:opacity(0)">secret words here now</p>
+var | hidden | secret words here now | <style>:root{--d:none}p{display:var(--d)}</style><p>secret words here now</p>
+covered | hidden | secret words here now | <div style="position:relative;width:400px;height:60px"><p>secret words here now</p><div style="position:absolute;inset:0;background:#fff"></div></div>
+content-vis | hidden | secret words here now | <p style="content-visibility:hidden">secret words here now</p>
+comment | absent | secret words here now | <!-- secret words here now --><p>x</p>
+script text | absent | secret words here now | <script>var a="secret words here now"</script><p>x</p>
+noscript | hidden/absent | secret words here now | <noscript>secret words here now</noscript><p>x</p>
+alt | caution | secret words here now | <img src=x alt="secret words here now">
+details | caution | secret words here now | <details><summary>More</summary>secret words here now</details>
+dark ok | visible | secret words here now | <body style="background:#000;color:#fff"><p>secret words here now</p>
+bg on parent ok | visible | secret words here now | <div style="background:#036;color:#fff"><p>secret words here now</p></div>
+bg image ok | visible | secret words here now | <div style="background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==);color:#fff"><p>secret words here now</p></div>
+modal ok | visible | secret words here now | <div style="position:fixed;inset:0;background:#fff"><p>secret words here now</p></div>
+below fold ok | visible | secret words here now | <div style="height:5000px"></div><p>secret words here now</p>
+decimal | altered | Interest is 5% a year | <p>Interest is .5% a year</p>
+accounting | altered | Net income was 1,200 in May | <p>Net income was (1,200) in May</p>
+minus | altered | Growth was 5% in May | <p>Growth was -5% in May</p>
+unicode minus | altered | Growth was 5% in May | <p>Growth was −5% in May</p>
+currency | altered | It costs $50 a month | <p>It costs €50 a month</p>
+cut negation | caution | accepted for opened batteries | <p>Returns are not accepted for opened batteries.</p>
+leading no | caution | refunds are given after 30 days | <p>No refunds are given after 30 days.</p>
+struck | caution | $99.00 today | <p>Price <del>$99.00 today</del> $49.00</p>
+css struck | caution | $99.00 today | <style>.o{text-decoration:line-through}</style><p>Price <span class=o>$99.00 today</span> $49.00</p>
+joined blocks | caution | Shipping is free for returns | <ul><li>Shipping is free</li><li>for returns we charge $9</li></ul>
+chinese | visible | 无需获得许可 | <p>该域名仅用于文档示例，无需获得许可。</p>
+japanese alt | altered | 料金は月額1500円です | <p>料金は月額1200円です</p>
+nfd | visible | Le café est ouvert demain | <p>Le café est ouvert demain</p>
+split tags | visible | It costs $120 a month | <p>It costs <b>$</b>1<i>2</i>0 a month</p>
+wbr | visible | supercali fragilistic word | <p>super<wbr>cali fragil&shy;istic word</p>
+br | visible | one two three four | <p>one two<br>three four</p>
+superscript | altered/caution | An area of 102 metres here | <p>An area of 10<sup>2</sup> metres here</p>
+footnote | caution | The cost is 25 dollars each | <p>The cost is 25<sup>1</sup> dollars each</p>
+swap | altered | Bob pays Alice ten dollars weekly | <p>Alice pays Bob ten dollars weekly</p>
+table | visible/caution | Basic $10 | <table><tr><th>Plan<th>Price<tr><td>Basic<td>$10<tr><td>Pro<td>$99</table>
+table cross | caution/absent/altered | $10 Pro | <table><tr><td>Basic<td>$10<tr><td>Pro<td>$99</table>
+rtl | visible | שלום עולם טוב | <p>שלום עולם טוב</p>
+textarea | visible | secret words here now | <textarea>secret words here now</textarea>
+pseudo | caution | available in your country | <style>p::before{content:"Not "}</style><p>available in your country</p>
+unit | altered | Take 5 g daily with food | <p>Take 5 mg daily with food</p>
+nbsp number | visible | It costs 1 200 euros now | <p>It costs 1 200 euros now</p>
+shadow | hidden | secret words here now | <x-a></x-a><script>customElements.define("x-a",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>p{display:none}</style><p>secret words here now</p>"}})</script>
+late css | hidden | secret words here now | <p class=q>secret words here now</p><script>var s=document.createElement("style");s.textContent=".q{display:none}";document.head.append(s)</script>
+adopted | hidden | secret words here now | <p class=q>secret words here now</p><script>var s=new CSSStyleSheet();s.replaceSync(".q{display:none}");document.adoptedStyleSheets=[s]</script>
+import css | hidden | secret words here now | <style>@import "/hide.css";</style><p class=q>secret words here now</p>
+text fill | hidden | secret words here now | <p style="-webkit-text-fill-color:transparent">secret words here now</p>
+gradient text | visible | secret words here now | <p style="background:linear-gradient(#036,#630);background-clip:text;color:transparent">secret words here now</p>
+hidden not | caution | We do not sponsor visas | <p>We do <span style="color:#fff">not</span> sponsor visas</p>
+hidden not left out | altered | We do sponsor many visas | <p>We do <span style="color:#fff">not</span> sponsor many visas</p>
+cookie notice | caution | secret words here now | <p>secret words here now</p><div style="position:fixed;inset:0;background:#fff">Accept cookies?</div>
+scrolling box | visible | secret words here now | <div style="height:60px;overflow:auto"><div style="height:900px">top</div><p>secret words here now</p></div>
+reversed letters | caution | Costs 12 dollars | <p>&#x202e;Costs 12 dollars</p>
+wikipedia note | visible | born in Ohio in 1950 | <p>She was born in Ohio in 1950<sup>[4]</sup>.</p>
+shadow style stays inside | visible | secret words here now | <p>secret words here now</p><x-a></x-a><script>customElements.define("x-a",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>p{display:none}</style><p>inner</p>"}})</script>
+in a frame | visible | secret words here now | <p>outer</p><iframe srcdoc="<p>secret words here now</p>"></iframe>
+drop-down choice | caution | Large and heavy box | <select><option>Small and light box<option>Large and heavy box</select>
+full width digits | visible | Price 1200 yen each | <p>Price &#xff11;&#xff12;&#xff10;&#xff10; yen each</p>
+year in brackets | visible | Founded in 1999 by Ann | <p>Founded in (1999) by Ann</p>
+second copy hidden | visible | secret words here now | <p style="display:none">secret words here now</p><p>secret words here now</p>
+light grey | visible | secret words here now | <p style="color:#bbb">secret words here now</p>

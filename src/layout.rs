@@ -162,6 +162,28 @@ impl NetProvider for Provider {
 
 // ------------------------------------------------------------------ layout
 
+/// One stretch of text that [`Layout::look`] should find: a range of bytes in a text node.
+pub struct Part {
+    pub node: Id,
+    pub range: std::ops::Range<usize>,
+    pub word: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct Look {
+    /// Words with a part that no person could see.
+    pub unseen: std::collections::HashSet<usize>,
+    /// Seen only after taking away something that floats over the page.
+    pub covered: bool,
+    /// Seen only after opening a `<details>`.
+    pub shut: bool,
+}
+
+/// A text node, and what stands in for it while words are marked.
+type Swap = (NodeId, Vec<NodeId>);
+/// An element, an attribute and the value it had.
+type Restyled = (NodeId, &'static str, Option<String>);
+
 pub struct Layout {
     doc: BaseDocument,
     to: HashMap<Id, NodeId>,
@@ -193,7 +215,11 @@ impl Layout {
     pub fn new(dom: &Dom, base: &Url, assets: &Arc<Assets>, view: View, scroll: (f64, f64), pointer: Option<(f64, f64)>, patience: Duration) -> Option<Layout> {
         quietly(|| {
             let mut l = Layout::build(dom, base, assets, view);
-            l.finish(assets, patience);
+            if l.finish(assets, patience) {
+                // Boxes made before a stylesheet arrived can stay wrong, so start again with all at hand.
+                l = Layout::build(dom, base, assets, view);
+                l.finish(assets, patience);
+            }
             l.doc.set_viewport_scroll(Point { x: scroll.0, y: scroll.1 });
             if let Some((x, y)) = pointer {
                 l.hover(x, y);
@@ -217,6 +243,10 @@ impl Layout {
         let mut b = Builder { dom, to: &mut to, hosts: vec![], m: doc.mutate() };
         let html = dom.node(DOC).children.iter().copied().find(|&n| dom.tag(n) == "html");
         if let Some(n) = html.and_then(|h| b.copy(h)) {
+            if let Some(css) = dom.rules.get(&DOC) {
+                let sheet = b.sheet(css);
+                b.m.append_children(n, &[sheet]);
+            }
             b.m.append_children(root, &[n]);
         }
         drop(b);
@@ -225,7 +255,9 @@ impl Layout {
     }
 
     /// Lay out, load what that turns out to need, and repeat until nothing is missing.
-    fn finish(&mut self, assets: &Assets, patience: Duration) {
+    /// Says whether anything came late.
+    fn finish(&mut self, assets: &Assets, patience: Duration) -> bool {
+        let mut late = false;
         let start = Instant::now();
         loop {
             let idle = assets.idle();
@@ -236,10 +268,12 @@ impl Layout {
             if start.elapsed() > patience {
                 break;
             }
+            late = true;
             assets.wait(Duration::from_millis(100));
         }
         // Far enough on that entrances have played out.
         self.doc.resolve_frame(Timestamp::from_duration(Duration::from_secs(30)));
+        late
     }
 
     /// An element's place relative to the viewport.
@@ -298,10 +332,228 @@ impl Layout {
         self.doc.resolve_at_frame_time();
     }
 
+    /// Look for words on the drawn page. Each part is a stretch of a text node, or a whole
+    /// form field, that belongs to one of the words. None if the page cannot be drawn.
+    ///
+    /// The page is drawn twice, the second time with those words left transparent. A word
+    /// that makes no difference cannot be seen, whatever the reason: its colour, something
+    /// on top of it, a transform, clipping, or a place far off the page.
+    pub fn look(&mut self, parts: &[Part]) -> Option<Look> {
+        quietly(|| {
+            let (marks, undo) = self.mark(parts);
+            let mut left: Vec<NodeId> = marks.clone();
+            let mut look = Look::default();
+            self.search(&mut left);
+            if !left.is_empty() {
+                // Out of view is not out of reach: open what a person could scroll or open.
+                let (undo, shut) = self.reveal(&left);
+                let before = left.len();
+                if !undo.is_empty() {
+                    self.search(&mut left);
+                }
+                look.shut = shut && left.len() < before;
+                if !left.is_empty() {
+                    let undo = self.uncover(&left);
+                    let before = left.len();
+                    if !undo.is_empty() {
+                        self.search(&mut left);
+                    }
+                    look.covered = left.len() < before;
+                    self.restore(undo);
+                }
+                self.restore(undo);
+            }
+            look.unseen = marks.iter().zip(parts).filter(|(m, _)| left.contains(m)).map(|(_, p)| p.word).collect();
+            self.unmark(undo);
+            look
+        })
+    }
+
+    /// Put each part in an element of its own.
+    fn mark(&mut self, parts: &[Part]) -> (Vec<NodeId>, Vec<Swap>) {
+        let mut marks = vec![];
+        let mut swaps: Vec<Swap> = vec![];
+        let mut i = 0;
+        while i < parts.len() {
+            let node = self.to.get(&parts[i].node).copied();
+            let end = parts[i..].iter().position(|p| p.node != parts[i].node).map_or(parts.len(), |n| i + n);
+            let text = node.and_then(|n| Some(self.doc.get_node(n)?.text_data()?.content.to_string()));
+            let mut m = self.doc.mutate();
+            match (node, text) {
+                (Some(n), Some(text)) => {
+                    let (mut new, mut done) = (vec![], 0);
+                    for p in &parts[i..end] {
+                        let (Some(gap), Some(own)) = (text.get(done..p.range.start), text.get(p.range.clone())) else { continue };
+                        if !gap.is_empty() {
+                            new.push(m.create_text_node(gap));
+                        }
+                        let (mark, own) = (m.create_element(name(HTML_NS, "x-word"), vec![]), m.create_text_node(own));
+                        m.append_children(mark, &[own]);
+                        new.push(mark);
+                        marks.push(mark);
+                        done = p.range.end;
+                    }
+                    if let Some(rest) = text.get(done..).filter(|r| !r.is_empty()) {
+                        new.push(m.create_text_node(rest));
+                    }
+                    m.replace_node_with(n, &new);
+                    swaps.push((n, new));
+                }
+                (Some(n), None) => marks.extend((i..end).map(|_| n)),
+                // Not part of the drawing at all, so nothing will be found for it.
+                (None, _) => {
+                    let nothing = m.create_element(name(HTML_NS, "x-word"), vec![]);
+                    marks.extend((i..end).map(|_| nothing));
+                }
+            }
+            drop(m);
+            i = end;
+        }
+        (marks, swaps)
+    }
+
+    fn unmark(&mut self, swaps: Vec<Swap>) {
+        let mut m = self.doc.mutate();
+        for (n, new) in swaps {
+            if let Some(&first) = new.first() {
+                m.insert_nodes_before(first, &[n]);
+            }
+            new.into_iter().for_each(|n| drop(m.remove_and_drop_node(n)));
+        }
+        drop(m);
+        self.doc.resolve_at_frame_time();
+    }
+
+    /// Strike from the list every mark that can be seen, going down the page a screen at a time.
+    fn search(&mut self, left: &mut Vec<NodeId>) {
+        self.doc.resolve_at_frame_time();
+        let home = self.doc.viewport_scroll();
+        let (w, h) = (self.view.width as f64, self.view.height as f64);
+        let place = |l: &Layout, n: NodeId| l.doc.get_node(n).and_then(|_| l.doc.get_client_bounding_rect(n)).filter(|r| r.width > 0.0 && r.height > 0.0);
+        let mut tried: Vec<NodeId> = vec![];
+        for _ in 0..12 {
+            let Some((_, r)) = left.iter().filter(|n| !tried.contains(n)).find_map(|&n| Some((n, place(self, n)?))) else { break };
+            let now = self.doc.viewport_scroll();
+            let to = Point { x: (r.x + now.x + r.width - w).max(0.0), y: (r.y + now.y - h / 3.0).max(0.0) };
+            self.doc.set_viewport_scroll(to);
+            let area = |r: &blitz_dom::BoundingRect| r.x < w && r.y < h && r.x + r.width > 0.0 && r.y + r.height > 0.0;
+            let here: Vec<(NodeId, Rect)> = left.iter().filter(|n| !tried.contains(n)).filter_map(|&n| Some((n, place(self, n).filter(area)?))).map(|(n, r)| (n, Rect { x: r.x, y: r.y, width: r.width, height: r.height })).collect();
+            // Nobody scrolls several screens sideways.
+            if here.is_empty() || to.x > w {
+                tried.extend(left.iter().find(|n| !tried.contains(n) && place(self, **n).is_some()).copied());
+                continue;
+            }
+                    let shown = self.paint(self.window()).unwrap_or_default();
+            let undo = self.restyle(here.iter().map(|x| x.0), "color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;transition:none!important");
+            self.doc.resolve_at_frame_time();
+            let blank = self.paint(self.window()).unwrap_or_default();
+            self.restore(undo);
+            self.doc.resolve_at_frame_time();
+            for (n, r) in here {
+                    tried.push(n);
+                if self.differs(&shown, &blank, r) || self.clipped(n) {
+                    left.retain(|&l| l != n);
+                }
+            }
+        }
+        self.doc.set_viewport_scroll(home);
+    }
+
+    /// Whether the text shows in one picture of the window and not in the other.
+    fn differs(&self, a: &[u8], b: &[u8], r: Rect) -> bool {
+        let s = self.view.scale as f64;
+        let (w, h) = ((self.view.width as f64 * s).round() as usize, (self.view.height as f64 * s).round() as usize);
+        let side = |v: f64, max: usize| (v * s).clamp(0.0, max as f64) as usize;
+        let (x0, x1, y0, y1) = (side(r.x.floor(), w), side((r.x + r.width).ceil(), w), side(r.y.floor(), h), side((r.y + r.height).ceil(), h));
+        // Too small to read, however dark.
+        if r.height * s < 4.0 || a.len() != b.len() || a.len() < w * h * 4 {
+            return false;
+        }
+        let far = |i: usize| (0..3).any(|c| a[i + c].abs_diff(b[i + c]) >= 28);
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y * w + x) * 4)).filter(|&i| far(i)).nth(2).is_some()
+    }
+
+    /// Text cut out of a background picture is transparent, yet it shows.
+    fn clipped(&self, n: NodeId) -> bool {
+        self.doc.resolved_style_value(n, "color").replace(' ', "") == "rgba(0,0,0,0)" && self.up(n).any(|a| ["background-clip", "-webkit-background-clip"].iter().any(|p| self.doc.resolved_style_value(a, p) == "text"))
+    }
+
+    fn up(&self, n: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        std::iter::successors(self.doc.get_node(n).and_then(|x| x.parent), |&p| self.doc.get_node(p)?.parent).filter(|&p| self.doc.get_node(p).is_some_and(|x| x.element_data().is_some()))
+    }
+
+    /// Unroll scrolling boxes and open `<details>` above these. Says if any was shut.
+    fn reveal(&mut self, marks: &[NodeId]) -> (Vec<Restyled>, bool) {
+        let above: std::collections::HashSet<NodeId> = marks.iter().flat_map(|&m| self.up(m)).collect();
+        let is = |n: &NodeId, tag: &str| self.doc.get_node(*n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == tag);
+        let scrolls = |n: &NodeId| ["overflow-y", "overflow-x"].iter().any(|p| matches!(&*self.doc.resolved_style_value(*n, p), "auto" | "scroll"));
+        let shut: Vec<NodeId> = above.iter().copied().filter(|n| is(n, "details") && self.attr(*n, "open").is_none()).collect();
+        let boxes: Vec<NodeId> = above.iter().copied().filter(|n| !is(n, "html") && !is(n, "body") && scrolls(n)).collect();
+        let mut undo = self.restyle(boxes.into_iter(), "overflow:visible!important;height:auto!important;max-height:none!important");
+        let mut m = self.doc.mutate();
+        for &n in &shut {
+            m.set_attribute(n, attribute("open", "").name, "");
+            undo.push((n, "open", None));
+        }
+        (undo, !shut.is_empty())
+    }
+
+    /// Hide what floats over the page, as a cookie notice does, unless the words are part of it.
+    fn uncover(&mut self, marks: &[NodeId]) -> Vec<Restyled> {
+        let keep: std::collections::HashSet<NodeId> = marks.iter().flat_map(|&m| self.up(m)).collect();
+        let floats: Vec<NodeId> = self.from.keys().copied().filter(|n| !keep.contains(n) && matches!(&*self.doc.resolved_style_value(*n, "position"), "fixed" | "sticky")).collect();
+        self.restyle(floats.into_iter(), "display:none!important")
+    }
+
+    fn attr(&self, n: NodeId, key: &str) -> Option<String> {
+        self.doc.get_node(n)?.element_data()?.attrs().iter().find(|a| &*a.name.local == key).map(|a| a.value.to_string())
+    }
+
+    /// Add to elements' own styles, keeping what [`Layout::restore`] needs.
+    fn restyle(&mut self, nodes: impl Iterator<Item = NodeId>, css: &str) -> Vec<Restyled> {
+        let old: Vec<Restyled> = nodes.map(|n| (n, "style", self.attr(n, "style"))).collect();
+        let mut m = self.doc.mutate();
+        for (n, key, was) in &old {
+            m.set_attribute(*n, attribute(key, "").name, &format!("{};{css}", was.as_deref().unwrap_or("")));
+        }
+        old
+    }
+
+    fn restore(&mut self, old: Vec<Restyled>) {
+        let mut m = self.doc.mutate();
+        for (n, key, was) in old {
+            let key = attribute(key, "").name;
+            match was {
+                Some(v) => m.set_attribute(n, key, &v),
+                None => m.clear_attribute(n, key),
+            }
+        }
+    }
+
+    /// Text that a stylesheet puts before and after an element's own.
+    pub fn generated(&self, id: Id) -> [String; 2] {
+        let e = self.to.get(&id).and_then(|&n| self.doc.get_node(n)?.element_data());
+        let text = |n: Option<NodeId>| n.and_then(|n| self.doc.get_node(n)).map(|n| n.text_content()).unwrap_or_default();
+        e.map(|e| [text(e.before), text(e.after)]).unwrap_or_default()
+    }
+
     /// Paint part of the page, given in viewport coordinates, as a PNG.
     pub fn png(&mut self, area: Rect) -> Result<Vec<u8>, String> {
         let s = self.view.scale as f64;
         let area = Rect { width: area.width.min(MAX_HEIGHT), height: area.height.min(MAX_HEIGHT / s), ..area };
+        let (w, h) = ((area.width * s).round() as u32, (area.height * s).round() as u32);
+        let pixels = self.paint(area)?;
+        let mut out = vec![];
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().and_then(|mut w| w.write_image_data(&pixels)).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// The same as opaque RGBA rows.
+    fn paint(&mut self, area: Rect) -> Result<Vec<u8>, String> {
+        let s = self.view.scale as f64;
         let (w, h) = ((area.width * s).round() as u32, (area.height * s).round() as u32);
         if w == 0 || h == 0 {
             return Err("there is nothing to draw: the area is empty".into());
@@ -320,12 +572,7 @@ impl Layout {
             let rest = 255 - p[3];
             p.iter_mut().for_each(|c| *c = c.saturating_add(rest));
         }
-        let mut out = vec![];
-        let mut e = png::Encoder::new(&mut out, w, h);
-        e.set_color(png::ColorType::Rgba);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header().and_then(|mut w| w.write_image_data(&pixels)).map_err(|e| e.to_string())?;
-        Ok(out)
+        Ok(pixels)
     }
 
     /// The whole page as an area for [`Layout::png`].
@@ -376,10 +623,20 @@ fn attribute(k: &str, v: &str) -> Attribute {
 
 impl Builder<'_, '_> {
     /// Copy a subtree as displayed: shadow trees in place, slots filled, forms as typed in.
+    fn sheet(&mut self, css: &str) -> NodeId {
+        let (n, text) = (self.m.create_element(name(HTML_NS, "style"), vec![]), self.m.create_text_node(css));
+        self.m.append_children(n, &[text]);
+        n
+    }
+
     fn copy(&mut self, id: Id) -> Option<NodeId> {
         let d = self.dom;
         let e = match &d.node(id).data {
-            Data::Text(s) => return Some(self.m.create_text_node(s)),
+            Data::Text(s) => {
+                let n = self.m.create_text_node(s);
+                self.to.insert(id, n);
+                return Some(n);
+            }
             Data::Element(e) => e,
             _ => return None,
         };
@@ -410,6 +667,9 @@ impl Builder<'_, '_> {
             "img" | "iframe" => set("loading", None),
             _ => {}
         }
+        let tree = self.hosts.last().map(|h| h.to_string());
+        set("data-tree", tree.clone());
+        set("data-host", e.shadow.map(|_| id.to_string()));
         let list = attrs.iter().map(|(k, v)| attribute(k, v)).collect();
         let n = self.m.create_element(name(&e.name.ns, tag), list);
         self.to.insert(id, n);
@@ -418,9 +678,13 @@ impl Builder<'_, '_> {
             kids.push(self.m.create_text_node(&d.value(id)));
         } else if tag == "style" {
             let css = d.text(id) + d.rules.get(&id).map_or("", |s| s.as_str());
+            let css = tree.map_or(css.clone(), |t| crate::style::scoped(&css, &t));
             kids.push(self.m.create_text_node(&css));
         } else if let Some(s) = e.shadow {
             self.hosts.push(id);
+            if let Some(css) = d.rules.get(&s) {
+                kids.push(self.sheet(&crate::style::scoped(css, &id.to_string())));
+            }
             kids.extend(d.node(s).children.iter().filter_map(|&c| self.copy(c)));
             self.hosts.pop();
         } else if let Some(host) = self.hosts.last().copied().filter(|_| tag == "slot") {

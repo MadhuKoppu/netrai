@@ -7,6 +7,7 @@ mod layout;
 mod mcp;
 mod net;
 mod page;
+mod passage;
 mod proof;
 mod selector;
 mod session;
@@ -285,7 +286,7 @@ fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Opt
             Ok(read_code(o))
         }
         Command::Shot { url, output, full, select, labels, size, scale, wait_for } => {
-            watchdog(hard + Duration::from_secs(30), &url);
+            watchdog(hard + Duration::from_secs(20), &url);
             let mut t = Tab::new(net.clone(), storage.clone(), lim);
             t.view = View { width: size.0, height: size.1, scale: scale.clamp(0.25, 4.0) };
             t.geometry = true;
