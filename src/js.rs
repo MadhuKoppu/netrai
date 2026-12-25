@@ -59,9 +59,12 @@ pub struct Host {
     pub referrer: String,
     pub net: Arc<Net>,
     pub storage: Storage,
+    pub tab: u64,
     pub log: Vec<String>,
     pub nav: Option<Nav>,
     pub traverse: Option<i32>,
+    /// Whether confirm() and prompt() get a yes. No is the safer default.
+    pub accept: bool,
     /// Session history: URLs, and where in them this document is.
     pub entries: Vec<String>,
     pub index: usize,
@@ -110,7 +113,9 @@ impl Host {
     }
 
     fn area(&self, kind: &str) -> (String, String) {
-        (kind.into(), self.url.origin().ascii_serialization())
+        // Local storage is shared by every tab; session storage is this tab's own.
+        let kind = if kind == "local" { kind.into() } else { format!("{kind} {}", self.tab) };
+        (kind, self.url.origin().ascii_serialization())
     }
 }
 
@@ -179,7 +184,7 @@ pub struct World {
 
 impl World {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(html: &str, url: Url, referrer: String, net: Arc<Net>, storage: Storage, entries: Vec<String>, index: usize, now: f64) -> Result<World, String> {
+    pub fn new(html: &str, url: Url, referrer: String, net: Arc<Net>, storage: Storage, tab: u64, entries: Vec<String>, index: usize, now: f64) -> Result<World, String> {
         let (send, recv) = channel();
         let host = Rc::new(RefCell::new(Host {
             dom: Dom::parse(html),
@@ -187,9 +192,11 @@ impl World {
             referrer,
             net,
             storage,
+            tab,
             log: vec![],
             nav: None,
             traverse: None,
+            accept: false,
             entries,
             index,
             owned: HashSet::from([index]),
@@ -389,7 +396,12 @@ impl World {
             let now = self.now();
             if self.host.borrow().pending.is_empty() {
                 // Nothing in flight: skip straight to the next timer.
-                if next < 0.0 || next > horizon {
+                if next < 0.0 {
+                    return true;
+                }
+                if next > horizon {
+                    // That time has passed for the page too, or later waits would never get further.
+                    self.host.borrow_mut().now = horizon.max(now);
                     return true;
                 }
                 self.host.borrow_mut().now = next.max(now);
@@ -620,6 +632,7 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
     def!("text", |h, id: Id| h.dom.text(id));
     def!("setData", |h, id: Id, s: String| h.dom.set_data(id, &s));
     def!("innerText", |h, id: Id| extract::inner_text(&h.dom, id));
+    def!("accept", |h| h.accept);
     def!("media", |_h, q: String| crate::style::media(&q));
     // A failed load is remembered, so that a proof can say it is less certain.
     def!("sheet", |h, id: Id, css: Option<String>| {

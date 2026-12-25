@@ -7,11 +7,13 @@ mod net;
 mod page;
 mod proof;
 mod selector;
+mod session;
 mod style;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use extract::Mode;
-use js::Limits;
+use js::{Limits, Storage};
+use session::Session;
 use net::Net;
 use page::{Outcome, Tab};
 use proof::Verdict;
@@ -47,6 +49,9 @@ struct Common {
     /// Answer every request from a tape, without using the network
     #[arg(long, global = true, value_name = "FILE")]
     replay: Option<String>,
+    /// Keep cookies and local storage in a file, to stay signed in between runs
+    #[arg(long, global = true, value_name = "FILE", conflicts_with = "replay")]
+    session: Option<String>,
     /// Permit localhost and private network addresses
     #[arg(long, global = true)]
     allow_private: bool,
@@ -64,6 +69,8 @@ enum Format {
     Text,
     Snapshot,
     Links,
+    /// What the page states for machines, such as products, articles and events
+    Data,
     Html,
 }
 
@@ -83,6 +90,9 @@ enum Command {
         /// Include the requests the page made (implies --json)
         #[arg(long)]
         network: bool,
+        /// Load the pages embedded in this one too
+        #[arg(long)]
+        frames: bool,
         /// Wait for a CSS selector to match first
         #[arg(long, value_name = "SELECTOR")]
         wait_for: Option<String>,
@@ -115,12 +125,13 @@ fn limits(c: &Common) -> Result<Limits, String> {
     Ok(Limits { timeout: secs(c.timeout)?, settle: secs(c.settle)?.as_secs_f64() * 1000.0 })
 }
 
-fn content(t: &Tab, f: Format, main: bool) -> Result<Value, String> {
+fn content(t: &mut Tab, f: Format, main: bool) -> Result<Value, String> {
     Ok(match f {
         Format::Markdown => t.read(Mode::Markdown, main)?.into(),
         Format::Text => t.read(Mode::Text, main)?.into(),
         Format::Html => t.html()?.into(),
         Format::Links => json!(t.links()?),
+        Format::Data => t.data()?,
         Format::Snapshot => unreachable!("needs numbering"),
     })
 }
@@ -171,14 +182,24 @@ fn run(cli: Cli) -> Result<u8, String> {
         record: c.record.clone(),
         replay: c.replay.clone(),
     })?);
+    let storage = Storage::default();
+    let mut session = c.session.as_deref().map(|p| Session::open(p, &net, &storage)).transpose()?;
+    let done = dispatch(cli.command, net.clone(), storage.clone(), &mut session, lim);
+    if let Some(s) = &mut session {
+        s.save(&net, &storage)?;
+    }
+    done
+}
+
+fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Option<Session>, lim: Limits) -> Result<u8, String> {
     let hard = lim.timeout * 2 + Duration::from_secs(5);
     let start = Instant::now();
     let read_code = |o: Outcome| if o == Outcome::Ok { 0 } else { 3 };
-    match cli.command {
-        Command::Fetch { url, format, main, json, network, wait_for, eval } => {
+    match command {
+        Command::Fetch { url, format, main, json, network, frames, wait_for, eval } => {
             watchdog(hard, &url);
             let json = json || network;
-            let mut t = Tab::new(net, lim);
+            let mut t = Tab::new(net.clone(), storage.clone(), lim);
             if let Err(e) = t.open(&url) {
                 if json {
                     show(&failed(&url, &e));
@@ -192,6 +213,9 @@ fn run(cli: Cli) -> Result<u8, String> {
                     eprintln!("netrai: nothing matched {s}");
                 }
             }
+            if frames {
+                t.open_frames()?;
+            }
             if let Some(code) = eval {
                 println!("{}", t.eval(&code)?);
                 return Ok(0);
@@ -204,7 +228,8 @@ fn run(cli: Cli) -> Result<u8, String> {
             match format {
                 Format::Snapshot => print!("{}", t.snapshot()),
                 Format::Links => t.links()?.iter().for_each(|l| println!("{}\t{}", l.url, l.text)),
-                f => print!("{}", content(&t, f, main)?.as_str().unwrap_or_default()),
+                Format::Data => show(&t.data()?),
+                f => print!("{}", content(&mut t, f, main)?.as_str().unwrap_or_default()),
             }
             for w in t.warnings() {
                 eprintln!("netrai: warning: {w}");
@@ -216,7 +241,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         }
         Command::Prove { url, quotes } => {
             watchdog(hard, &url);
-            let mut t = Tab::new(net, lim);
+            let mut t = Tab::new(net.clone(), storage.clone(), lim);
             t.open(&url)?;
             let proofs = quotes.iter().map(|q| t.prove(q)).collect::<Result<Vec<_>, _>>()?;
             show(&json!({"outcome": t.outcome(), "receipt": t.receipt(), "warnings": t.warnings(), "proofs": proofs}));
@@ -224,7 +249,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         }
         Command::Job { url } => {
             watchdog(hard, &url);
-            let mut t = Tab::new(net, lim);
+            let mut t = Tab::new(net.clone(), storage.clone(), lim);
             if let Err(e) = t.open(&url) {
                 show(&failed(&url, &e));
                 return Ok(1);
@@ -240,7 +265,7 @@ fn run(cli: Cli) -> Result<u8, String> {
                 while let Some(url) = next() {
                     let start = Instant::now();
                     // A fresh tab each time keeps one page's storage from another's.
-                    let mut t = Tab::new(net.clone(), lim);
+                    let mut t = Tab::new(net.clone(), Storage::default(), lim);
                     let r = t.open(&url).and_then(|_| if job { job::read(&t).map(|j| json!(j)) } else { report(&mut t, start, Format::Markdown, false, false) });
                     let mut v = r.unwrap_or_else(|e| failed(&url, &e));
                     v["requested"] = url.into();
@@ -257,7 +282,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             });
             Ok(0)
         }
-        Command::Mcp => mcp::serve(net, lim).map(|_| 0),
+        Command::Mcp => mcp::serve(net, storage, session, lim).map(|_| 0),
     }
 }
 

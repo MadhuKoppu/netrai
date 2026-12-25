@@ -2,22 +2,55 @@
 
 Checked on 25 December 2026 with version 0.1.0 on Linux x64. This is a small sample, not a benchmark. Analytics and advertising hosts were blocked by the test machine's network, which may flatter the timings.
 
-## Public pages
+## Reading public pages
 
-| Page | Outcome | Live | From tape | Notes |
-| --- | --- | --- | --- | --- |
-| example.com | ok | 0.4 s | 15 ms | |
-| news.ycombinator.com | ok | 0.9 s | 22 ms | |
-| Wikipedia, "Web browser" | ok | 1.3 s | 0.3 s | |
-| Wikipedia, missing article | not_found | 1.0 s | 0.2 s | Correctly not reported as content |
-| quotes.toscrape.com/js | ok | 1.2 s | 35 ms | Content is built by script |
-| quotes.toscrape.com/js-delayed | **ok, content missed** | 1.1 s | 35 ms | The page waits 10 seconds and the default is to play out 3. The JSON output reports `next_timer_ms: 9671`, and `--settle 12` reads it all |
-| react.dev/learn | ok | 2.9 s | 1.9 s | Slowest page here. Most of it is script time |
-| vuejs.org guide | ok | 1.2 s | 0.1 s | |
-| MDN, HTML | ok | 1.8 s | 0.2 s | |
-| TodoMVC, React | ok | | | Added two items and ticked one through the MCP server |
+23 pages of different kinds. "Live" includes the network. "From tape" is the same page replayed, so it shows Netrai's own work.
 
-Every tape was replayed twice. Both replays gave the same text as each other and as the live load.
+| Page | Outcome | Live | From tape |
+| --- | --- | --- | --- |
+| example.com | ok | 0.2 s | 0.02 s |
+| Hacker News | ok | 0.9 s | 0.02 s |
+| Wikipedia article | ok | 0.9 s | 0.6 s |
+| MDN, HTML | ok | 1.8 s | 0.2 s |
+| Python docs, json | ok | 0.8 s | 0.06 s |
+| W3C specifications list, 384,000 characters | ok | 1.5 s | 0.6 s |
+| arXiv paper | ok | 0.9 s | 0.06 s |
+| GOV.UK, driving | ok | 0.7 s | 0.06 s |
+| DuckDuckGo search results | ok | 0.8 s | 0.02 s |
+| IKEA bookcases | ok | 3.3 s | 1.0 s |
+| Books to Scrape, practice shop | ok | 1.5 s | 0.2 s |
+| Open Library search | ok | 19 s | 0.4 s |
+| react.dev | ok | 2.6 s | 1.6 s |
+| vuejs.org | ok | 0.9 s | 0.1 s |
+| svelte.dev | ok | 0.8 s | 0.09 s |
+| angular.dev | ok | 0.7 s | 0.5 s |
+| nextjs.org | ok | 1.5 s | 0.3 s |
+| Quotes to Scrape, built by script | ok | 0.9 s | 0.04 s |
+| The Internet, practice pages | ok | 0.7 s | 0.1 s |
+| Sauce Demo, practice shop | login_wall, correct | 0.6 s | 0.07 s |
+| npm package page | **bot_check** | 0.4 s | |
+| IMDb title | **bot_check** | 0.5 s | |
+| eBay search | **http_error 403** | 0.3 s | |
+
+- npm let Netrai read the page on the first visit and turned it away on a later one.
+- Open Library was slow to answer: a plain download with curl failed after almost 5 seconds.
+- Every tape gave the same text on two replays, and the same text as the live load.
+- quotes.toscrape.com/js-delayed is a known miss. It holds its text back for 10 seconds with nothing on the page to say so, and the default is to play out 3. The JSON output reports `next_timer_ms`, and `--settle 12` reads it all.
+
+## Using sites
+
+Done through the MCP server, the way an agent would:
+
+| Task | Result |
+| --- | --- |
+| Sauce Demo: sign in, add two items, check out, finish the order | Worked. A second run found the cart as the first had left it, from the session file |
+| The Internet: sign in, delayed loading, drop-down, key press, confirm box, add and remove, shadow DOM, nested frames | Worked |
+| The Internet: rich text editor in a frame | **Failed.** The editor never appeared |
+| The Internet: pop-up advert on entry | **Missed.** It was not shown |
+| TodoMVC in React: add two items, tick one | Worked |
+| DuckDuckGo: type a search, press Enter | Worked |
+| Wikipedia: type in the search box | Suggestions appeared. The page swaps the box for a new one, so the agent has to use the new number |
+| Books to Scrape: open a category | Worked |
 
 ## Job postings
 

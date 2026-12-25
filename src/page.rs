@@ -9,6 +9,7 @@ use crate::dom::{DOC, Id};
 use sha2::{Digest, Sha256};
 use similar::{ChangeTag, TextDiff};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -43,11 +44,18 @@ impl Outcome {
     }
 }
 
+/// Numbers set aside for the controls of each frame.
+const FRAME_STEP: usize = 100_000;
 const MAX_CLIENT_REDIRECTS: usize = 10;
 
 pub struct Tab {
     net: Arc<Net>,
     storage: Storage,
+    /// Tells this tab's session storage from other tabs'.
+    id: u64,
+    /// Embedded pages that have been opened, by their `<iframe>` and its source.
+    frames: Vec<(Id, String, Tab)>,
+    framed: bool,
     pub limits: Limits,
     world: Option<World>,
     refs: Refs,
@@ -69,8 +77,10 @@ pub struct Receipt {
 }
 
 impl Tab {
-    pub fn new(net: Arc<Net>, limits: Limits) -> Self {
-        Tab { net, storage: Storage::default(), limits, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
+    pub fn new(net: Arc<Net>, storage: Storage, limits: Limits) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Tab { net, storage, id, frames: vec![], framed: false, limits, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
     }
 
     pub fn world(&self) -> Result<&World, String> {
@@ -94,7 +104,7 @@ impl Tab {
                 None => (vec![], 0, self.net.epoch_ms as f64),
             };
             nav.request.headers.push(("accept".into(), "text/html,application/xhtml+xml,*/*;q=0.8".into()));
-            let who = Initiator { page: from.clone(), navigation: true, omit_cookies: false };
+            let who = Initiator { page: from.clone(), navigation: !self.framed, omit_cookies: false };
             let r = self.net.navigate(nav.request, &who, self.limits.timeout)?;
             let html = document(&r)?;
             let url = Url::parse(&r.url).map_err(|e| e.to_string())?;
@@ -108,13 +118,12 @@ impl Tab {
             self.status = r.status;
             let sha256 = Sha256::digest(&r.body).iter().map(|b| format!("{b:02x}")).collect();
             self.receipt = Some(Receipt { url: r.url.clone(), status: r.status, visited_ms: self.net.epoch_ms, sha256 });
-            self.refs = Refs::default();
-            self.last.clear();
+            self.reset();
             // Drop the old page first, so two never hold memory at once.
             self.world = None;
-            let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), entries, index, now)?;
+            let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), self.id, entries, index, now)?;
             w.boot(&self.limits, start);
-            self.settled = w.settle(&self.limits, start, &mut |_| false);
+            self.settled = calm(&w, &self.limits, start);
             let asked = w.host.borrow_mut().nav.take();
             let next = asked.or_else(|| meta_refresh(&w));
             w.host.borrow_mut().traverse = None;
@@ -131,11 +140,80 @@ impl Tab {
         Err("the page kept redirecting".into())
     }
 
+    fn reset(&mut self) {
+        self.refs = Refs::from(self.refs.base);
+        self.last.clear();
+        self.frames.clear();
+    }
+
+    /// Load the page inside an `<iframe>`; from then on it is part of this one.
+    fn open_frame(&mut self, id: Id) -> Result<(), String> {
+        let (source, base, inline) = {
+            let h = self.world()?.host.borrow();
+            let inline = h.dom.attr(id, "srcdoc").map(String::from);
+            (h.dom.attr(id, "src").unwrap_or("").to_string(), h.base(), inline)
+        };
+        let mut t = Tab::new(self.net.clone(), self.storage.clone(), self.limits);
+        t.framed = true;
+        t.refs = Refs::from(self.refs.base + FRAME_STEP * (self.frames.len() + 1));
+        match inline {
+            Some(html) => {
+                let w = World::new(&html, base.clone(), base.to_string(), self.net.clone(), self.storage.clone(), t.id, vec![base.to_string()], 0, self.net.epoch_ms as f64)?;
+                let start = Instant::now();
+                w.boot(&t.limits, start);
+                t.settled = calm(&w, &t.limits, start);
+                t.status = 200;
+                t.world = Some(w);
+            }
+            None => {
+                let url = base.join(&source).map_err(|e| format!("bad frame address {source}: {e}"))?;
+                t.go(Nav { request: Request::get(url.as_str()), replace: false }, Some(base.to_string()))?;
+            }
+        }
+        self.frames.push((id, source, t));
+        Ok(())
+    }
+
+    /// Open every frame on the page that a person would see.
+    pub fn open_frames(&mut self) -> Result<(), String> {
+        self.snapshot();
+        let found: Vec<Id> = {
+            let h = self.world()?.host.borrow();
+            h.dom.descendants(DOC).into_iter().filter(|&n| matches!(h.dom.tag(n), "iframe" | "frame") && self.refs.has(n)).take(8).collect()
+        };
+        for id in found {
+            if let Err(e) = self.open_frame(id) {
+                self.world()?.host.borrow_mut().note("error", &format!("frame: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Put what opened frames show where the page's own renderer will find it.
+    fn embed(&mut self, mode: Mode) {
+        let Some(w) = &self.world else { return };
+        let mut h = w.host.borrow_mut();
+        self.frames.retain(|(id, source, _)| h.dom.contains(DOC, *id) && h.dom.attr(*id, "src").unwrap_or("") == source);
+        h.dom.frames.clear();
+        for (id, _, t) in &mut self.frames {
+            t.embed(mode);
+            let Some(w) = &t.world else { continue };
+            let i = w.host.borrow();
+            let refs = (mode == Mode::Snapshot).then_some(&mut t.refs);
+            h.dom.frames.insert(*id, extract::render(&i.dom, DOC, mode, Some(&i.base()), refs));
+        }
+    }
+
+    /// The frame a control number belongs to, if not this page's own.
+    fn inner(&mut self, n: usize) -> Option<&mut Tab> {
+        self.frames.iter_mut().map(|f| &mut f.2).find(|t| n > t.refs.base && n < t.refs.base + FRAME_STEP)
+    }
+
     /// Let the page react to an action, then follow wherever it went.
     /// Returns true if that loaded a new document.
     fn react(&mut self) -> Result<bool, String> {
         let w = self.world()?;
-        let settled = w.settle(&self.limits, Instant::now(), &mut |_| false);
+        let settled = calm(w, &self.limits, Instant::now());
         let (nav, jump, url) = {
             let mut h = w.host.borrow_mut();
             (h.nav.take(), h.traverse.take(), h.url.to_string())
@@ -186,19 +264,53 @@ impl Tab {
         if connected { Ok(id) } else { Err(format!("element {n} is no longer on the page; take a new snapshot")) }
     }
 
-    pub fn click(&mut self, n: usize) -> Result<String, String> {
+    /// Run an action on whichever document holds control `n`, and describe the whole page's change.
+    fn on(&mut self, n: usize, f: impl FnOnce(&World, Id) -> Result<(), String>) -> Result<String, String> {
+        if self.inner(n).is_some() {
+            if self.last.is_empty() {
+                self.snapshot();
+            }
+            let before = self.last.clone();
+            let t = self.inner(n).ok_or("the frame is gone; take a new snapshot")?;
+            let own = t.on(n, f)?;
+            self.react()?;
+            self.snapshot();
+            let changes = diff(&before, &self.last);
+            return Ok(if changes.is_empty() { own } else { changes });
+        }
         let id = self.target(n)?;
-        self.act(|w| w.click(id))
+        self.act(|w| f(w, id))
+    }
+
+    /// How the page's confirm and prompt boxes are answered during the next action.
+    pub fn accept_dialogs(&mut self, yes: bool) {
+        for w in self.world.iter().chain(self.frames.iter().filter_map(|f| f.2.world.as_ref())) {
+            w.host.borrow_mut().accept = yes;
+        }
+    }
+
+    pub fn click(&mut self, n: usize) -> Result<String, String> {
+        if self.inner(n).is_none() {
+            let id = self.target(n)?;
+            if self.world()?.host.borrow().dom.tag(id).ends_with("frame") {
+                let before = self.last.clone();
+                self.open_frame(id)?;
+                self.snapshot();
+                return Ok(diff(&before, &self.last));
+            }
+        }
+        self.on(n, |w, id| w.click(id))
     }
 
     pub fn fill(&mut self, n: usize, value: &str) -> Result<String, String> {
-        let id = self.target(n)?;
-        self.act(|w| w.fill(id, value))
+        self.on(n, |w, id| w.fill(id, value))
     }
 
     pub fn press(&mut self, key: &str, n: Option<usize>) -> Result<String, String> {
-        let id = n.map(|n| self.target(n)).transpose()?;
-        self.act(|w| w.press(id, key))
+        match n {
+            Some(n) => self.on(n, |w, id| w.press(Some(id), key)),
+            None => self.act(|w| w.press(None, key)),
+        }
     }
 
     /// Perform an action and describe what it changed.
@@ -223,7 +335,10 @@ impl Tab {
             if h.url.as_str() != url {
                 out += &format!("url is now {}\n", h.url);
             }
-            for l in h.log.iter().skip(logged).filter(|l| !l.starts_with("log:") && !l.starts_with("info:") && !l.starts_with("debug:")) {
+            // A tracker that could not be reached is not news.
+            let site = h.url.host_str().unwrap_or("").to_string();
+            let elsewhere = |l: &str| (l.starts_with("error: XMLHttpRequest: ") || l.starts_with("error: fetch: ")) && !l.contains(&site);
+            for l in h.log.iter().skip(logged).filter(|l| !elsewhere(l) && !l.starts_with("log:") && !l.starts_with("info:") && !l.starts_with("debug:")) {
                 out += &format!("({l})\n");
             }
         }
@@ -236,6 +351,7 @@ impl Tab {
     }
 
     pub fn snapshot(&mut self) -> String {
+        self.embed(Mode::Snapshot);
         let Some(w) = &self.world else { return String::new() };
         let (body, title, url) = {
             let h = w.host.borrow();
@@ -254,7 +370,8 @@ impl Tab {
         format!("{head}\n{body}")
     }
 
-    pub fn read(&self, mode: Mode, main: bool) -> Result<String, String> {
+    pub fn read(&mut self, mode: Mode, main: bool) -> Result<String, String> {
+        self.embed(mode);
         let h = self.world()?.host.borrow();
         let root = if main { extract::main_content(&h.dom) } else { DOC };
         Ok(extract::render(&h.dom, root, mode, Some(&h.base()), None))
@@ -283,7 +400,8 @@ impl Tab {
         Ok(hit)
     }
 
-    pub fn prove(&self, quote: &str) -> Result<Proof, String> {
+    pub fn prove(&mut self, quote: &str) -> Result<Proof, String> {
+        self.embed(Mode::Text);
         Ok(proof::check(&self.world()?.host.borrow().dom, quote))
     }
 
@@ -319,6 +437,10 @@ impl Tab {
         Ok(self.world()?.host.borrow().dom.outer_html(DOC))
     }
 
+    pub fn data(&self) -> Result<serde_json::Value, String> {
+        Ok(extract::data(&self.world()?.host.borrow().dom))
+    }
+
     pub fn links(&self) -> Result<Vec<extract::Link>, String> {
         let h = self.world()?.host.borrow();
         Ok(extract::links(&h.dom, &h.base()))
@@ -340,7 +462,7 @@ impl Tab {
     }
 }
 
-const CHALLENGE: &str = "#challenge-form, #challenge-running, #cf-challenge-running, .cf-turnstile, #px-captcha, script[src*='/cdn-cgi/challenge-platform/'], iframe[src*='captcha-delivery.com']";
+const CHALLENGE: &str = "#challenge-form, #challenge-running, #cf-challenge-running, .cf-turnstile, #px-captcha, script[src*='/cdn-cgi/challenge-platform/'], iframe[src*='captcha-delivery.com'], #challenge-container, script[src*='awswaf.com']";
 
 fn classify(status: u16, title: &str, text: &str, path: &str, password: bool, challenge: bool, settled: bool) -> Outcome {
     let short = text.len() < 1500;
@@ -366,6 +488,26 @@ fn classify(status: u16, title: &str, text: &str, path: &str, password: bool, ch
         return Outcome::Timeout;
     }
     if text.trim().is_empty() { Outcome::Empty } else { Outcome::Ok }
+}
+
+/// Wait for the page to go quiet, and longer while it says that it is still loading.
+fn calm(w: &World, limits: &Limits, start: Instant) -> bool {
+    let more = Limits { settle: limits.settle.max(5_000.0), ..*limits };
+    let mut settled = w.settle(limits, start, &mut |_| false);
+    for _ in 0..4 {
+        if !settled || w.later().is_none() || !loading(&extract::render(&w.host.borrow().dom, DOC, Mode::Text, None, None)) {
+            break;
+        }
+        settled = w.settle(&more, start, &mut |_| false);
+    }
+    settled
+}
+
+fn loading(text: &str) -> bool {
+    text.lines().map(|l| l.trim().to_lowercase()).any(|l| {
+        let bare = l.trim_end_matches(['.', '…', ' ', '!']);
+        matches!(bare, "loading" | "please wait" | "processing" | "searching" | "one moment") || (l.len() < 40 && l != bare && bare.starts_with("loading"))
+    })
 }
 
 /// Lines added and removed, in order, without unchanged context.

@@ -79,6 +79,10 @@ fn respond(mut s: TcpStream) -> std::io::Result<()> {
         "/s.css" => ("200 OK", "text/css", "", ".ghost{opacity:0}.late{display:none}.late.on{display:block}".into()),
         "/unstyled" => ("200 OK", html, "", "<link rel=stylesheet href=/gone.css><p>Some words here</p>".into()),
         "/removing" => ("200 OK", html, "", "<div id=x>a<i></i><b on=1>b</b><i></i><b on=2>c</b></div><script>const it = document.createNodeIterator(x); for (let n; n = it.nextNode();) { if (n.localName === 'i') n.remove(); if (n.localName === 'b') n.removeAttribute('on'); } document.title = x.innerHTML</script>".into()),
+        "/framed" => ("200 OK", html, "", "<title>Outer</title><p>outside</p><iframe title=Widget src=/app></iframe><iframe width=1 height=1 src=/hello></iframe><iframe srcdoc='<p>inline words</p>'></iframe>".into()),
+        "/visits" => ("200 OK", html, "Set-Cookie: seen=yes; Path=/\r\n", format!("<p id=o></p><script>localStorage.n = Number(localStorage.n || 0) + 1; o.textContent = 'visit ' + localStorage.n + ' [{cookie}]'</script>")),
+        "/product" => ("200 OK", html, "", r#"<title>Lamp</title><meta property="og:type" content="product"><script type="application/ld+json">{"@graph":[{"@type":"Product","name":"Lamp","offers":{"price":"20"}}]}</script><p>x</p>"#.into()),
+        "/slow" => ("200 OK", html, "", "<button onclick=\"o.textContent='Loading...';setTimeout(()=>o.textContent='Done',9000)\">Go</button><button onclick=\"o.textContent=confirm('Sure?')\">Ask</button><p id=o></p>".into()),
         "/jump" => ("200 OK", html, "", "<script>location.href = '/hello'</script>".into()),
         "/random" => ("200 OK", html, "", "<p id=r></p><script>r.textContent = [Math.random(), Date.now(), crypto.randomUUID()].join(' ')</script>".into()),
         _ => ("404 Not Found", html, "", "<p>nothing here</p>".into()),
@@ -187,6 +191,43 @@ fn replay_is_exact_and_offline() {
     assert_eq!(o.status.code(), Some(5));
     assert_eq!(netrai(&["--replay", tape, "fetch", &format!("{}/hello", base())]).status.code(), Some(1));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sessions_last_between_runs() {
+    let file = std::env::temp_dir().join(format!("netrai-session-{}", std::process::id()));
+    let file = file.to_str().unwrap();
+    assert_eq!(fetch("/visits", &["--session", file]).1, "visit 1 []\n");
+    assert_eq!(fetch("/visits", &["--session", file]).1, "visit 2 [seen=yes]\n");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn structured_data() {
+    let v: Value = serde_json::from_str(&fetch("/product", &["--as", "data"]).1).unwrap();
+    assert_eq!((&v["items"][0]["offers"]["price"], &v["meta"]["og:type"]), (&json!("20"), &json!("product")));
+}
+
+#[test]
+fn frames_open_in_place_and_work() {
+    let mut m = Mcp::start();
+    let s = m.tool("open", json!({"url": format!("{}/framed", base())}));
+    assert!(s.contains("[1 frame \"Widget\"]") && !s.contains("/hello"), "{s}");
+    let s = m.tool("click", json!({"ref": 1}));
+    assert!(s.contains("+ - alpha") && s.contains("[100001 button \"Add\"]"), "{s}");
+    assert_eq!(m.tool("click", json!({"ref": 100001})), "- 0\n+ 1\n");
+    assert!(m.tool("prove", json!({"quote": "alpha"})).contains("\"visible\""));
+    let (_, out) = fetch("/framed", &["--frames"]);
+    assert!(out.contains("beta") && out.contains("inline words"), "{out}");
+}
+
+#[test]
+fn waits_out_loading_and_declines_dialogs() {
+    let mut m = Mcp::start();
+    m.tool("open", json!({"url": format!("{}/slow", base())}));
+    assert_eq!(m.tool("click", json!({"ref": 1})), "+ Done\n");
+    assert_eq!(m.tool("click", json!({"ref": 2})), "(dialog: confirm: Sure? (answered Cancel))\n- Done\n+ false\n");
+    assert!(m.tool("click", json!({"ref": 2, "accept_dialogs": true})).contains("+ true"));
 }
 
 #[test]

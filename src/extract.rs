@@ -17,24 +17,32 @@ pub enum Mode {
 /// Numbers handed out to interactive elements, stable for the life of a page.
 #[derive(Debug, Default)]
 pub struct Refs {
+    /// Added to every number, to keep a frame's apart from its page's.
+    pub base: usize,
     by_node: HashMap<Id, usize>,
     nodes: Vec<Id>,
 }
 
 impl Refs {
+    pub fn from(base: usize) -> Self {
+        Refs { base, ..Default::default() }
+    }
     fn number(&mut self, id: Id) -> usize {
         *self.by_node.entry(id).or_insert_with(|| {
             self.nodes.push(id);
-            self.nodes.len()
+            self.base + self.nodes.len()
         })
     }
+    pub fn has(&self, id: Id) -> bool {
+        self.by_node.contains_key(&id)
+    }
     pub fn node(&self, n: usize) -> Option<Id> {
-        self.nodes.get(n.checked_sub(1)?).copied()
+        self.nodes.get(n.checked_sub(self.base + 1)?).copied()
     }
 }
 
 const SKIP: &[&str] = &[
-    "script", "style", "noscript", "template", "head", "meta", "link", "svg", "canvas", "audio", "video", "object", "datalist", "title",
+    "script", "style", "noscript", "noframes", "template", "head", "meta", "link", "svg", "canvas", "audio", "video", "object", "datalist", "title",
 ];
 const BLOCK: &[&str] = &[
     "address", "article", "aside", "blockquote", "body", "dd", "details", "dialog", "div", "dl", "dt", "fieldset",
@@ -253,11 +261,11 @@ impl Render<'_> {
                 self.walk_kids(id);
                 self.put(" ");
             }
-            "iframe" => {
-                if self.mode == Mode::Snapshot && let Some(s) = d.attr(id, "src") {
+            "iframe" | "frame" => {
+                if let Some(inner) = d.frames.get(&id) {
                     self.flush();
-                    let l = format!("(frame, not loaded: {})", self.href(s));
-                    self.emit(&l);
+                    inner.lines().for_each(|l| self.emit(l));
+                    self.gap = true;
                 }
             }
             "a" if self.mode == Mode::Markdown && d.attr(id, "href").is_some() => {
@@ -391,6 +399,9 @@ impl Render<'_> {
         }
         let kind = match tag {
             "a" if d.attr(id, "href").is_some() => if role == "button" { "button" } else { "link" },
+            // Embedded pages load when asked for: most are adverts and widgets.
+            "iframe" | "frame" if d.frames.contains_key(&id) || !(d.attr(id, "src").is_some_and(|s| !s.is_empty() && s != "about:blank") || d.attr(id, "srcdoc").is_some()) || ["width", "height"].iter().any(|k| matches!(d.attr(id, k), Some("0" | "1"))) => return false,
+            "iframe" | "frame" => "frame",
             "button" | "summary" => if matches!(role, "tab" | "switch" | "menuitem" | "combobox") { role } else { "button" },
             "select" => "select",
             "textarea" => "textbox",
@@ -418,7 +429,7 @@ impl Render<'_> {
         let n = self.refs.as_mut().map(|r| r.number(id)).unwrap_or(0);
         let mut s = format!("[{n} {kind}");
         if name.is_empty() {
-            if let Some(h) = d.attr(id, "href") {
+            if let Some(h) = d.attr(id, "href").or_else(|| d.attr(id, "src").filter(|_| kind == "frame")) {
                 s += &format!(" to {}", clip(h, 80));
             }
         } else {
@@ -549,6 +560,36 @@ pub fn links(d: &Dom, base: &Url) -> Vec<Link> {
         matches!(url.scheme(), "http" | "https" | "mailto").then(|| Link { text, url: url.into() })
     });
     hrefs.filter(|l| seen.insert((l.text.clone(), l.url.clone()))).collect()
+}
+
+/// What a page says about itself for machines: JSON-LD items and descriptive meta tags.
+pub fn data(d: &Dom) -> serde_json::Value {
+    let mut meta = serde_json::Map::new();
+    for n in d.descendants(DOC).into_iter().filter(|&n| d.tag(n) == "meta") {
+        let (Some(k), Some(v)) = (d.attr(n, "property").or_else(|| d.attr(n, "name")), d.attr(n, "content")) else { continue };
+        let wanted = matches!(k, "description" | "author" | "keywords") || ["og:", "article:", "product:", "book:", "profile:", "twitter:"].iter().any(|p| k.starts_with(p));
+        if wanted && !v.trim().is_empty() {
+            meta.entry(k).or_insert_with(|| squash(v).into());
+        }
+    }
+    let items: Vec<_> = json_ld(d).into_iter().flat_map(|v| match v {
+        serde_json::Value::Array(a) => a,
+        v => match v.get("@graph") {
+            Some(serde_json::Value::Array(a)) => a.clone(),
+            _ => vec![v],
+        },
+    }).collect();
+    serde_json::json!({"title": title(d), "meta": meta, "items": items})
+}
+
+/// Every JSON-LD block that parses.
+pub fn json_ld(d: &Dom) -> Vec<serde_json::Value> {
+    let ld = |&n: &Id| d.tag(n) == "script" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("application/ld+json"));
+    d.descendants(DOC).into_iter().filter(ld).filter_map(|n| {
+        let raw = d.text(n);
+        // Raw newlines inside strings are common and not legal JSON.
+        serde_json::from_str(&raw).or_else(|_| serde_json::from_str(&raw.replace(['\n', '\r', '\t'], " "))).ok()
+    }).collect()
 }
 
 /// Reasons to distrust a page's text before it goes into a prompt.

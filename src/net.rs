@@ -85,14 +85,14 @@ pub struct Initiator {
 
 // ---------------------------------------------------------------- cookies
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 enum SameSite {
     Strict,
     Lax,
     None,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Cookie {
     name: String,
     value: String,
@@ -387,6 +387,16 @@ impl Net {
         }
     }
 
+    /// Every cookie held, for a session file.
+    pub fn cookies(&self) -> serde_json::Value {
+        serde_json::json!(self.jar.lock().unwrap().0)
+    }
+
+    pub fn restore_cookies(&self, v: &serde_json::Value) -> Result<(), String> {
+        self.jar.lock().unwrap().0 = Vec::deserialize(v).map_err(|e| format!("bad cookies: {e}"))?;
+        Ok(())
+    }
+
     pub fn set_cookie_from_script(&self, url: &str, line: &str) {
         if let Ok(u) = Url::parse(url) {
             self.jar.lock().unwrap().store(&u, line, true, self.now());
@@ -484,7 +494,18 @@ impl Net {
         } else {
             Response::default()
         };
-        let resp = if self.replaying { resp } else { self.send(req, &wire, who)? };
+        let resp = if self.replaying {
+            resp
+        } else {
+            match self.send(req, &wire, who) {
+                // Servers drop idle or busy connections; asking again is safe when nothing changes.
+                Err(e) if req.method == "GET" && e.contains("reset by peer") => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    self.send(req, &wire, who)?
+                }
+                r => r?,
+            }
+        };
         if let Tape::Record(f) = &mut *self.tape.lock().unwrap() {
             let e = Entry {
                 method: req.method.clone(),
@@ -715,7 +736,7 @@ fn write_line<T: Serialize>(f: &mut File, v: &T) -> std::io::Result<()> {
 }
 
 /// Tapes hold response headers, session cookies included, so only the owner may read them.
-fn create_private(path: &str) -> std::io::Result<File> {
+pub fn create_private(path: &str) -> std::io::Result<File> {
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]

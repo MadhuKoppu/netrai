@@ -53,6 +53,8 @@ pub struct Dom {
     pub clickable: HashSet<Id>,
     /// Linked stylesheets by their `<link>`; None if one could not be read.
     pub sheets: HashMap<Id, Option<Sheet>>,
+    /// What each opened `<iframe>` shows, already rendered.
+    pub frames: HashMap<Id, String>,
 }
 
 impl Dom {

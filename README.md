@@ -2,7 +2,9 @@
 
 **A browser for AI agents that can prove what it read.**
 
-Agents read a web page, then tell you what it said. Sometimes they get it wrong: a changed number, a dropped "not", a sentence that was hidden from people and written for the model. Netrai runs the page like a browser, gives the agent clean text and numbered controls, and lets you check any quote against the page afterwards.
+Netrai lets any AI agent use the web: open pages, run their scripts, sign in, fill forms, click through a shop, follow links and read what comes back. It is one small program with no Chrome behind it, and it works on whatever site the task needs.
+
+It also keeps the agent honest. Agents read a web page, then tell you what it said. Sometimes they get it wrong: a changed number, a dropped "not", a sentence that was hidden from people and written for the model. Netrai gives the agent clean text and numbered controls, and lets you check any quote against the page afterwards.
 
 ```console
 $ netrai --record offer.tape fetch https://example.com/offer
@@ -42,7 +44,11 @@ Every check carries a receipt with the URL, HTTP status, time and SHA-256 of the
 
 - **Says when it did not get the page.** Each load ends in a named outcome: `ok`, `login_wall`, `bot_check`, `rate_limited`, `not_found`, `http_error`, `empty` or `timeout`. An error page is never passed off as content.
 - **Tells the agent what its click did.** Actions return only the lines that changed, or `nothing on the page changed`.
-- **Does not wait around.** When a page is only waiting on a timer, Netrai moves the page's clock forward. A page that shows its content after a 2.5 second delay is read in milliseconds.
+- **Stays signed in.** `--session FILE` keeps cookies and local storage between runs.
+- **Goes inside embedded frames.** An agent clicks a frame to load it, then uses its controls like any others.
+- **Asks before agreeing.** A page's "Are you sure?" box gets Cancel unless the agent says otherwise, and the agent is told what was asked.
+- **Reads the facts a page states for machines**, such as products, prices, articles, events and recipes (`--as data`).
+- **Does not wait around.** When a page is only waiting on a timer, Netrai moves the page's clock forward. A page that shows its content after a 2.5 second delay is read in milliseconds. If the page says "Loading...", Netrai keeps going until it stops.
 - **Repeats exactly.** A tape replays with the same responses, clock and random numbers, which makes agent bugs reproducible and tests work offline.
 - **Warns about text aimed at the model**, such as invisible instructions.
 - **Keeps to public addresses.** Pages cannot reach localhost or your private network unless you pass `--allow-private`.
@@ -64,7 +70,7 @@ Netrai speaks the Model Context Protocol on stdin and stdout. Most clients take 
 { "mcpServers": { "netrai": { "command": "netrai", "args": ["mcp"] } } }
 ```
 
-The agent gets `open`, `snapshot`, `read`, `prove`, `click`, `fill`, `press`, `wait`, `back`, `eval`, `network`, `job` and `close`. A session looks like this:
+The agent gets `open`, `snapshot`, `read`, `prove`, `click`, `fill`, `press`, `wait`, `back`, `eval`, `network` and `close`. A session looks like this:
 
 ```text
 > open https://example.com/todos
@@ -87,12 +93,14 @@ The agent gets `open`, `snapshot`, `read`, `prove`, `click`, `fill`, `press`, `w
 
 ```sh
 netrai fetch URL                      # Markdown
-netrai fetch URL --as snapshot        # numbered controls; also text, links, html
+netrai fetch URL --as snapshot        # numbered controls; also text, links, data, html
 netrai fetch URL --json --network     # outcome, receipt, warnings and the page's own requests
 netrai fetch URL --eval 'document.title'
+netrai fetch URL --frames             # embedded pages too
+netrai --session me.json fetch URL    # signed in from last time
 netrai prove URL "first quote" "second quote"
-netrai job URL                        # a job posting as fields, with the evidence for each
 netrai batch --parallel 8 < urls.txt  # one JSON line per URL
+netrai job URL                        # a ready-made reader for one kind of page: job postings
 ```
 
 `--robots` obeys robots.txt and `--pace 2` leaves two seconds between loads from one host. Exit codes separate "read normally" (0) from failed (1), loaded but not readable (3), out of time (4) and quote not visible (5). `netrai --help` lists the rest.
@@ -103,10 +111,10 @@ Netrai has its own DOM and CSS selector engine on top of the QuickJS JavaScript 
 
 - `visible` means no rule Netrai understands hides the text. It reads the page's stylesheets, but does no layout, so text in the same colour as its background or covered by another element still counts as visible. Rules added by script through `insertRule` are not seen.
 - A receipt records what this copy of Netrai received. It is not signed, so it helps you check your own agent and does not settle a dispute with someone else.
-- No screenshots, PDFs, WebSockets or frame contents.
+- No screenshots, PDFs or WebSockets. An embedded frame cannot exchange messages with the page around it, which many payment forms need.
 - No Puppeteer or Playwright support.
-- No disguise. Netrai names itself in its user agent and reports a bot check instead of evading it.
-- Tapes contain full responses, which can include private data. Treat them like the pages themselves.
+- No disguise. Netrai names itself in its user agent and reports a bot check instead of evading it, so some large shops and media sites will turn it away.
+- Session files hold your sign-ins, and tapes hold full responses. Both are readable only by you on macOS and Linux. Keep them as safe as a password.
 - JavaScript-heavy sites can still break. [RESULTS.md](RESULTS.md) lists what has been tried, failures included.
 
 If you need pixels or Playwright, use Chrome. If you need a scriptable headless browser with a DevTools endpoint, look at [Lightpanda](https://github.com/lightpanda-io/browser) or [Obscura](https://github.com/h4ckf0r0day/obscura). Netrai shares no code with either.

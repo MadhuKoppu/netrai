@@ -159,13 +159,7 @@ fn posting(d: &Dom) -> Option<Value> {
             _ => None,
         }
     }
-    let ld = |&n: &Id| d.tag(n) == "script" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("application/ld+json"));
-    d.descendants(DOC).iter().filter(|n| ld(n)).find_map(|&n| {
-        let raw = d.text(n);
-        // Raw newlines inside strings are common and not legal JSON.
-        let v = serde_json::from_str(&raw).or_else(|_| serde_json::from_str(&raw.replace(['\n', '\r', '\t'], " ")));
-        v.ok().and_then(find)
-    })
+    extract::json_ld(d).into_iter().find_map(find)
 }
 
 fn text_of(v: &Value) -> String {

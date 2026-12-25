@@ -14,6 +14,8 @@ Text styled to be invisible still appears in the normal page output, with a warn
 
 Most waiting in a headless browser is waiting for timers. Netrai keeps its own clock. While a request is in flight, the clock runs at real speed. When nothing is in flight, it jumps to the next timer. A page that sleeps 2.5 seconds finishes at once, and "is the page done?" gets a clear answer: no requests, and no timers due within the settle budget.
 
+Two refinements came from real sites. A page that says "Loading..." gets more time, because it has told you it is not done. And when the budget runs out, the page's clock has to move to the end of it: at first it stayed at the last timer, so asking for more time never got any further.
+
 One trap: code that loops until `Date.now()` moves would hang, so every reading of the clock nudges it forward slightly.
 
 ## 3. Determinism has to be complete
@@ -24,7 +26,7 @@ It paid for itself at once. The first broken real page was recorded once and deb
 
 ## 4. Tell an agent what changed, not what is there
 
-After a click, a full snapshot costs a lot of tokens and hides the news. A line diff of the snapshot is short and answers the question the agent has. It only works if element numbers never change while the page is open, and if each control has a line to itself.
+After a click, a full snapshot costs a lot of tokens and hides the news. A line diff of the snapshot is short and answers the question the agent has. The same goes for noise: a failed call to an advertising server is left out, or it would be in every answer. It only works if element numbers never change while the page is open, and if each control has a line to itself.
 
 The most useful reply is the dullest one: `nothing on the page changed`. Without it, an agent assumes the click worked.
 
@@ -62,5 +64,6 @@ Disguising the browser as a person's Chrome is a common request. It turns the pr
 | `extract.rs` | Markdown, text and snapshots |
 | `page.rs` | A tab: loading, acting, outcomes and diffs |
 | `proof.rs` | Checking quotes |
-| `job.rs` | Job postings |
+| `session.rs` | Staying signed in between runs |
+| `job.rs` | Job postings, an example of a reader for one kind of page |
 | `mcp.rs`, `main.rs` | The two ways in |

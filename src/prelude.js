@@ -48,7 +48,7 @@ let nextTimer = 1;
 const addTimer = (fn, ms, every, args) => {
   const id = nextTimer++;
   ms = Math.max(Number(ms) || 0, every ? 4 : 0);
-  timers.set(id, { id, at: h.peek() + ms, every: every ? ms : 0, fn: typeof fn === 'function' ? fn : () => (0, eval)(String(fn)), args });
+  timers.set(id, { id, ms, at: h.peek() + ms, every: every ? ms : 0, fn: typeof fn === 'function' ? fn : () => (0, eval)(String(fn)), args });
   return id;
 };
 const due = () => {
@@ -331,6 +331,7 @@ const inserted = (nodes) => {
       list.filter((s) => fresh.delete(s)).forEach(runScript);
     }
     if (n.localName === 'link') loadSheet(n);
+    if (n.localName === 'iframe') setTimeout(() => n.dispatchEvent(new Event('load')));
   }
 };
 // Stylesheets are read only to learn what they hide.
@@ -773,7 +774,11 @@ element('HTMLStyleElement', 'style', 's:type s:media', { get sheet() { return la
 const img = element('HTMLImageElement', 'img', 'u:src s:alt s:srcset s:sizes s:loading s:decoding s:crossOrigin n:width n:height', { get complete() { return true; }, get naturalWidth() { return this.width || 100; }, get naturalHeight() { return this.height || 100; }, get currentSrc() { return this.src; }, decode: () => Promise.resolve() });
 const imgSrc = Object.getOwnPropertyDescriptor(img.prototype, 'src');
 Object.defineProperty(img.prototype, 'src', { ...imgSrc, set(v) { imgSrc.set.call(this, v); setTimeout(() => this.dispatchEvent(new Event('load'))); } });
-element('HTMLIFrameElement', 'iframe', 'u:src s:name s:srcdoc s:allow s:width s:height s:loading', { get contentWindow() { return null; }, get contentDocument() { return null; } });
+element('HTMLIFrameElement', 'iframe', 'u:src s:name s:srcdoc s:allow s:width s:height s:loading', {
+  // Frames load only when the agent opens them, so scripts get something inert to talk to.
+  get contentWindow() { return this.isConnected ? lazy(this, 'window', () => Object.assign(new EventTarget(), { postMessage() {}, focus() {}, blur() {}, parent: G, top: G, closed: false, length: 0 })) : null; },
+  get contentDocument() { return null; },
+});
 element('HTMLTemplateElement', 'template', '', { get content() { return wrap(h.template(ID(this))); } });
 element('HTMLMetaElement', 'meta', 's:name s:content s:httpEquiv:http-equiv');
 element('HTMLBaseElement', 'base', 's:target', { get href() { return h.base(); }, set href(v) { this.setAttribute('href', v); } });
@@ -1442,6 +1447,8 @@ const seen = (extra) => class {
   unobserve() {} disconnect() {} takeRecords() { return []; }
 };
 // With no viewport, everything counts as on screen, which also triggers lazy loading.
+class IntersectionObserverEntry { get intersectionRatio() { return 1; } get isIntersecting() { return true; } }
+class ResizeObserverEntry {}
 const IntersectionObserver = seen((t) => ({ isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(t), intersectionRect: box(t), rootBounds: null, time: performance.now() }));
 const ResizeObserver = seen((t) => { const s = [{ inlineSize: 100, blockSize: 20 }]; return { borderBoxSize: s, contentBoxSize: s }; });
 class PerformanceObserver { observe() {} disconnect() {} takeRecords() { return []; } }
@@ -1466,14 +1473,16 @@ const crypto = {
 const navigator = { userAgent: h.userAgent(), appName: 'Netscape', appVersion: '5.0', product: 'Gecko', platform: 'Netrai', vendor: '', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: 0, webdriver: true, doNotTrack: null, plugins: [], mimeTypes: [], sendBeacon(u, b) { fetch(u, { method: 'POST', body: b, mode: 'no-cors' }).catch(() => {}); return true; }, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) } };
 const CSS = { supports: () => true, escape: (s) => String(s).replace(/^-?\d|[^\w\u0080-\uffff-]/g, (c, i) => i === 0 && /\d/.test(c) ? c.replace(/\d/, (d) => `\\3${d} `) : '\\' + c) };
 expose({
-  structuredClone: (v) => clone(v, new Map()), MessagePort, MessageChannel, BroadcastChannel, IntersectionObserver, ResizeObserver, PerformanceObserver, performance, console, crypto, navigator, CSS,
+  structuredClone: (v) => clone(v, new Map()), MessagePort, MessageChannel, BroadcastChannel, IntersectionObserverEntry, ResizeObserverEntry, IntersectionObserver, ResizeObserver, PerformanceObserver, performance, console, crypto, navigator, CSS,
   matchMedia: (media) => Object.assign(new EventTarget(), { media, matches: h.media(String(media)), addListener() {}, removeListener() {}, onchange: null }),
   getComputedStyle: (el) => styleProxy(() => { const own = el.getAttribute('style') || ''; return h.hidden(ID(el)) ? 'display: none; ' + own : 'display: block; visibility: visible; opacity: 1; position: static; ' + own; }, () => {}),
   getSelection: () => selection,
   innerWidth: 1280, innerHeight: 800, outerWidth: 1280, outerHeight: 800, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, screenX: 0, screenY: 0,
   screen: { width: 1280, height: 800, availWidth: 1280, availHeight: 800, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } },
   scroll() {}, scrollTo() {}, scrollBy() {}, focus() {}, blur() {}, stop() {}, print() {},
-  alert(m) { h.log('dialog', `alert: ${m}`); }, confirm(m) { h.log('dialog', `confirm: ${m} (answered OK)`); return true; }, prompt(m, d = null) { h.log('dialog', `prompt: ${m} (answered ${d})`); return d; },
+alert(m) { h.log('dialog', `alert: ${m}`); },
+  confirm(m) { const yes = h.accept(); h.log('dialog', `confirm: ${m} (answered ${yes ? 'OK' : 'Cancel'})`); return yes; },
+  prompt(m, d = '') { const v = h.accept() ? String(d) : null; h.log('dialog', `prompt: ${m} (answered ${v === null ? 'Cancel' : JSON.stringify(v)})`); return v; },
   open(u) { if (u) go(u); return null; }, close() {},
   postMessage(data) { data = structuredClone(data); setTimeout(() => G.dispatchEvent(new MessageEvent('message', { data, origin: location.origin, source: G }))); },
   reportError: report, origin: location.origin, isSecureContext: location.protocol === 'https:', name: '', closed: false, opener: null, frameElement: null, length: 0, event: undefined,
@@ -1580,7 +1589,7 @@ return {
   styles() { document.querySelectorAll('link').forEach(loadSheet); },
   tick() { const t = due(); if (!t || t.at > h.peek()) return false; if (t.every) t.at = h.peek() + t.every; else timers.delete(t.id); guard(t.fn, G, ...t.args); return true; },
   next() { const t = due(); return t ? t.at : -1; },
-  later() { const t = [...timers.values()].filter((t) => !t.every).map((t) => t.at - h.peek()); return t.length ? Math.min(...t) : -1; },
+  later() { const t = [...timers.values()].filter((t) => !t.every && t.ms >= 1000).map((t) => t.at - h.peek()); return t.length ? Math.min(...t) : -1; },
   fetched(id, r, err) { const p = inflight.get(id); if (!p) return; inflight.delete(id); if (r) p.resolve(r); else p.reject(new Error(err)); },
   run(id, code, url) { evalIn(wrap(id), code, url); },
   loaded(id, ok) { wrap(id).dispatchEvent(new Event(ok ? 'load' : 'error')); },

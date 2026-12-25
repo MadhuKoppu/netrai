@@ -2,8 +2,8 @@
 //! has no handshake, and clients that still open with `initialize`.
 
 use crate::extract::{self, Mode};
-use crate::job;
-use crate::js::Limits;
+use crate::js::{Limits, Storage};
+use crate::session::Session;
 use crate::net::Net;
 use crate::page::Tab;
 use serde_json::{Value, json};
@@ -28,22 +28,22 @@ fn tools() -> Value {
     json!([
         tool("open", "Open a URL in a new page and return its snapshot.", json!({"url": {"type": "string"}, "max_chars": max}), &["url"], true),
         tool("snapshot", "Show the page again in full, with numbered controls.", json!({"page": page, "max_chars": max}), &[], true),
-        tool("read", "Read the page's content without controls.", json!({"page": page, "format": {"type": "string", "enum": ["markdown", "text", "links", "html"]}, "main": {"type": "boolean", "description": "Only the main content."}, "max_chars": max}), &[], true),
+        tool("read", "Read the page's content without controls.", json!({"page": page, "format": {"type": "string", "enum": ["markdown", "text", "links", "data", "html"], "description": "data is what the page states for machines: products, articles, events, recipes and so on."}, "main": {"type": "boolean", "description": "Only the main content."}, "max_chars": max}), &[], true),
         tool("prove", "Check whether a quote is really on the page. Answers visible, hidden, altered (with the page's actual words) or absent.", json!({"page": page, "quote": {"type": "string"}}), &["quote"], true),
-        tool("click", "Click a numbered control and report what changed.", json!({"page": page, "ref": r}), &["ref"], false),
+        tool("click", "Click a numbered control and report what changed. Clicking a frame loads it into the page.", json!({"page": page, "ref": r, "accept_dialogs": {"type": "boolean", "description": "Answer OK if the page asks for confirmation. Otherwise the answer is Cancel."}}), &["ref"], false),
         tool("fill", "Set a field's value. For a select, give an option; for a checkbox, true or false.", json!({"page": page, "ref": r, "value": {"type": "string"}}), &["ref", "value"], false),
         tool("press", "Press a key, such as Enter or Escape, in a control or in the focused one.", json!({"page": page, "key": {"type": "string"}, "ref": r}), &["key"], false),
         tool("wait", "Wait until a CSS selector matches or some text appears.", json!({"page": page, "selector": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}), &[], true),
         tool("back", "Go back one step in the page's history.", json!({"page": page}), &[], false),
         tool("eval", "Run JavaScript in the page and return the result.", json!({"page": page, "code": {"type": "string"}}), &["code"], false),
         tool("network", "List the requests the page's scripts made. Give `body` a number from that list to read that response.", json!({"page": page, "body": {"type": "integer"}, "max_chars": max}), &[], true),
-        tool("job", "Read a job posting into fields, with the evidence for each.", json!({"url": {"type": "string"}}), &["url"], true),
         tool("close", "Close a page.", json!({"page": page}), &[], false),
     ])
 }
 
 struct Server {
     net: Arc<Net>,
+    storage: Storage,
     timeout: Duration,
     settle: f64,
     pages: BTreeMap<u64, Tab>,
@@ -72,7 +72,7 @@ impl Server {
         let number = |k: &str| args[k].as_u64().map(|n| n as usize).ok_or_else(|| format!("`{k}` must be a number"));
         match name {
             "open" => {
-                let mut t = Tab::new(self.net.clone(), Limits { timeout: self.timeout, settle: self.settle });
+                let mut t = Tab::new(self.net.clone(), self.storage.clone(), Limits { timeout: self.timeout, settle: self.settle });
                 t.open(text("url")?)?;
                 let s = clip(t.snapshot(), args);
                 let later = t.later();
@@ -85,11 +85,6 @@ impl Server {
                 let more = later.map_or(String::new(), |ms| format!("a timer on this page is due in {:.0} s; use wait if something is missing\n", (ms / 1000.0).ceil()));
                 Ok(format!("page number: {}\n{more}{s}", self.latest))
             }
-            "job" => {
-                let mut t = Tab::new(self.net.clone(), Limits { timeout: self.timeout, settle: self.settle });
-                t.open(text("url")?)?;
-                serde_json::to_string_pretty(&job::read(&t)?).map_err(|e| e.to_string())
-            }
             "snapshot" => Ok(clip(self.tab(args)?.snapshot(), args)),
             "read" => {
                 let t = self.tab(args)?;
@@ -98,6 +93,7 @@ impl Server {
                     "markdown" => t.read(Mode::Markdown, main)?,
                     "text" => t.read(Mode::Text, main)?,
                     "html" => t.html()?,
+                    "data" => serde_json::to_string_pretty(&t.data()?).map_err(|e| e.to_string())?,
                     "links" => t.links()?.iter().map(|l: &extract::Link| format!("{} -> {}\n", l.text, l.url)).collect(),
                     f => return Err(format!("unknown format {f}")),
                 };
@@ -108,7 +104,13 @@ impl Server {
                 let p = t.prove(text("quote")?)?;
                 serde_json::to_string_pretty(&json!({"proof": p, "receipt": t.receipt(), "warnings": t.warnings()})).map_err(|e| e.to_string())
             }
-            "click" => self.tab(args)?.click(number("ref")?),
+            "click" => {
+                let t = self.tab(args)?;
+                t.accept_dialogs(args["accept_dialogs"] == true);
+                let r = t.click(number("ref")?);
+                t.accept_dialogs(false);
+                r
+            }
             "fill" => self.tab(args)?.fill(number("ref")?, text("value")?),
             "press" => self.tab(args)?.press(text("key")?, args["ref"].as_u64().map(|n| n as usize)),
             "wait" => {
@@ -193,8 +195,8 @@ impl Server {
     }
 }
 
-pub fn serve(net: Arc<Net>, limits: Limits) -> Result<(), String> {
-    let mut s = Server { net, timeout: limits.timeout, settle: limits.settle, pages: BTreeMap::new(), latest: 0 };
+pub fn serve(net: Arc<Net>, storage: Storage, session: &mut Option<Session>, limits: Limits) -> Result<(), String> {
+    let mut s = Server { net, storage, timeout: limits.timeout, settle: limits.settle, pages: BTreeMap::new(), latest: 0 };
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
@@ -205,6 +207,10 @@ pub fn serve(net: Arc<Net>, limits: Limits) -> Result<(), String> {
             Ok(m) => s.handle(&m),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}})),
         };
+        // Clients often end the process without warning, so save as we go.
+        if let Some(Err(e)) = session.as_mut().map(|f| f.save(&s.net, &s.storage)) {
+            eprintln!("netrai: {e}");
+        }
         if let Some(r) = reply {
             writeln!(out, "{r}").and_then(|_| out.flush()).map_err(|e| e.to_string())?;
         }
