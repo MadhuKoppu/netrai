@@ -9,6 +9,7 @@ use crate::selector::Selector;
 use crate::dom::{DOC, Id};
 use sha2::{Digest, Sha256};
 use similar::{ChangeTag, TextDiff};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -45,6 +46,16 @@ impl Outcome {
     }
 }
 
+/// How a document came to be, for whoever is watching the tab.
+pub struct Loaded<'a> {
+    pub method: &'a str,
+    /// None for a blank page.
+    pub response: Option<&'a Response>,
+}
+
+/// Told of each new document before its scripts run.
+pub type Hook = Rc<dyn Fn(&World, &Loaded)>;
+
 /// Numbers set aside for the controls of each frame.
 const FRAME_STEP: usize = 100_000;
 const MAX_CLIENT_REDIRECTS: usize = 10;
@@ -61,6 +72,7 @@ pub struct Tab {
     pub view: View,
     /// Lay pages out for their scripts as they load, not just for pictures.
     pub geometry: bool,
+    pub hook: Option<Hook>,
     world: Option<World>,
     refs: Refs,
     last: String,
@@ -84,7 +96,7 @@ impl Tab {
     pub fn new(net: Arc<Net>, storage: Storage, limits: Limits) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Tab { net, storage, id, frames: vec![], framed: false, limits, view: View::default(), geometry: false, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
+        Tab { net, storage, id, frames: vec![], framed: false, limits, view: View::default(), geometry: false, hook: None, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
     }
 
     pub fn world(&self) -> Result<&World, String> {
@@ -109,6 +121,7 @@ impl Tab {
             };
             nav.request.headers.push(("accept".into(), "text/html,application/xhtml+xml,*/*;q=0.8".into()));
             let who = Initiator { page: from.clone(), navigation: !self.framed, omit_cookies: false };
+            let method = nav.request.method.clone();
             let r = self.net.navigate(nav.request, &who, self.limits.timeout)?;
             let html = document(&r)?;
             let url = Url::parse(&r.url).map_err(|e| e.to_string())?;
@@ -126,6 +139,9 @@ impl Tab {
             // Drop the old page first, so two never hold memory at once.
             self.world = None;
             let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), self.id, entries, index, now, self.view, self.geometry)?;
+            if let Some(hook) = &self.hook {
+                hook(&w, &Loaded { method: &method, response: Some(&r) });
+            }
             w.boot(&self.limits, start);
             self.settled = calm(&w, &self.limits, start);
             let asked = w.host.borrow_mut().nav.take();
@@ -142,6 +158,67 @@ impl Tab {
             }
         }
         Err("the page kept redirecting".into())
+    }
+
+    /// An empty page to start from.
+    pub fn blank(&mut self) -> Result<(), String> {
+        self.reset();
+        let url = Url::parse("about:blank").map_err(|e| e.to_string())?;
+        let w = World::new("<!DOCTYPE html><html><head></head><body></body></html>", url.clone(), String::new(), self.net.clone(), self.storage.clone(), self.id, vec![url.to_string()], 0, self.net.epoch_ms as f64, self.view, self.geometry)?;
+        if let Some(hook) = &self.hook {
+            hook(&w, &Loaded { method: "GET", response: None });
+        }
+        w.boot(&self.limits, Instant::now());
+        self.settled = true;
+        self.status = 200;
+        self.world = Some(w);
+        Ok(())
+    }
+
+    /// Go to an address as if typed in. One that only names a place on this page stays on it.
+    pub fn navigate(&mut self, url: &str) -> Result<(), String> {
+        if url == "about:blank" {
+            return self.blank();
+        }
+        let to = Url::parse(url).map_err(|e| format!("bad URL {url}: {e}"))?;
+        let part = |u: &Url| u.as_str().split('#').next().unwrap_or("").to_string();
+        if to.fragment().is_some() && self.world.as_ref().is_some_and(|w| part(&w.host.borrow().url) == part(&to)) {
+            self.eval(&format!("location.href = {}", serde_json::json!(url)))?;
+            return Ok(());
+        }
+        self.go(Nav { request: Request::get(url), replace: false }, None)
+    }
+
+    pub fn reload(&mut self, url: &str) -> Result<(), String> {
+        if url == "about:blank" {
+            return self.blank();
+        }
+        self.go(Nav { request: Request::get(url), replace: true }, None)
+    }
+
+    /// Whether the page has asked to go somewhere else.
+    pub fn leaving(&self) -> bool {
+        self.world.as_ref().is_some_and(|w| {
+            let h = w.host.borrow();
+            h.nav.is_some() || h.traverse.is_some()
+        })
+    }
+
+    /// Go where the page asked to go.
+    pub fn follow(&mut self) -> Result<(), String> {
+        let (nav, jump, url) = {
+            let mut h = self.world()?.host.borrow_mut();
+            (h.nav.take(), h.traverse.take(), h.url.to_string())
+        };
+        match (nav, jump) {
+            (Some(nav), _) => self.go(nav, Some(url)),
+            (None, Some(n)) => self.travel(n).map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn net(&self) -> &Net {
+        &self.net
     }
 
     fn reset(&mut self) {

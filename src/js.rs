@@ -11,7 +11,7 @@ use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::promise::PromiseState;
 use rquickjs::{
-    ArrayBuffer, CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Module, Object, Persistent, Promise,
+    ArrayBuffer, CatchResultExt, IntoJs, CaughtError, Context, Ctx, Exception, Function, Module, Object, Persistent, Promise,
     Runtime, TypedArray, Value,
 };
 use std::cell::{Cell, RefCell};
@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 const PRELUDE: &str = include_str!("prelude.js");
+const CDP: &str = include_str!("cdp.js");
 /// Longest a single uninterrupted stretch of page script may run.
 const SCRIPT_BUDGET: Duration = Duration::from_secs(10);
 const MEMORY_LIMIT: usize = 512 * 1024 * 1024;
@@ -55,6 +56,8 @@ pub struct Exchange {
     pub error: Option<String>,
     #[serde(skip)]
     pub body: Vec<u8>,
+    #[serde(skip)]
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct Host {
@@ -84,11 +87,29 @@ pub struct Host {
     pub scroll: (f64, f64),
     /// Give scripts real positions and styles. Costs a layout after each change.
     pub geometry: bool,
+    /// Where the pointer rests, for `:hover`.
+    pub pointer: Option<(f64, f64)>,
+    /// Times that scripts have asked for random bytes.
+    drawn: u64,
+    pub notes: Vec<Note>,
+    pub ask: Option<Ask>,
     assets: Arc<Assets>,
     laid: Option<(u64, View, Option<Layout>)>,
     /// Real time that page scripts have spent on layout.
     laying: Duration,
 }
+
+/// Something the page has to say to a DevTools client.
+#[derive(Debug)]
+pub enum Note {
+    /// The answer to a request, as JSON, or an error object.
+    Reply(u64, bool, String),
+    Event(String, String),
+}
+
+/// Asks a person or client to answer an alert, confirm or prompt box: its kind,
+/// text and default. None is Cancel.
+pub type Ask = Rc<dyn Fn(&Shared, &str, &str, &str) -> Option<String>>;
 
 pub type Shared = Rc<RefCell<Host>>;
 
@@ -104,7 +125,7 @@ impl Host {
         if self.laid.as_ref().is_none_or(|l| (l.0, l.1) != (now, self.view)) {
             let start = Instant::now();
             self.laid = None;
-            let l = Layout::new(&self.dom, &self.base(), &self.assets, self.view, self.scroll, LAYOUT_WAIT);
+            let l = Layout::new(&self.dom, &self.base(), &self.assets, self.view, self.scroll, self.pointer, LAYOUT_WAIT);
             self.laying += start.elapsed();
             self.laid = Some((now, self.view, l));
         }
@@ -143,12 +164,13 @@ impl Host {
     }
 
     fn record(&mut self, method: &str, url: &str, kind: &str, r: &Fetched) {
-        let mut e = Exchange { method: method.into(), url: url.into(), kind: kind.into(), status: 0, content_type: None, bytes: 0, error: None, body: vec![] };
+        let mut e = Exchange { method: method.into(), url: url.into(), kind: kind.into(), status: 0, content_type: None, bytes: 0, error: None, body: vec![], headers: vec![] };
         match r {
             Ok(r) => {
                 e.status = r.status;
                 e.content_type = r.header("content-type").map(String::from);
                 e.bytes = r.body.len();
+                e.headers = r.headers.clone();
                 if matches!(kind, "fetch") {
                     e.body = r.body.clone();
                 }
@@ -186,8 +208,15 @@ fn load(host: &Shared, url: &str) -> Fetched {
 
 struct Modules(Shared);
 
+/// The engine's parser looks ahead by trial, and can leave the error of a failed
+/// trial behind after a script parsed well. An import would then trip over it.
+fn forget_stale_error(ctx: &Ctx) {
+    drop(ctx.catch());
+}
+
 impl Resolver for Modules {
-    fn resolve<'js>(&mut self, _: &Ctx<'js>, base: &str, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<String> {
+    fn resolve<'js>(&mut self, ctx: &Ctx<'js>, base: &str, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<String> {
+        forget_stale_error(ctx);
         let host = self.0.borrow();
         for (k, v) in &host.imports {
             if name == k {
@@ -205,6 +234,7 @@ impl Resolver for Modules {
 
 impl Loader for Modules {
     fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str, attrs: Option<ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
+        forget_stale_error(ctx);
         let r = load(&self.0, name).map_err(|e| Exception::throw_type(ctx, &format!("Failed to load module {name}: {e}")))?;
         let json = attrs.and_then(|a| a.get_type().ok().flatten()).as_deref() == Some("json");
         let src = if json { format!("export default {}", r.text()) } else { r.text() };
@@ -242,6 +272,10 @@ impl World {
             view,
             scroll: (0.0, 0.0),
             geometry,
+            pointer: None,
+            drawn: 0,
+            notes: vec![],
+            ask: None,
             laid: None,
             laying: Duration::ZERO,
             url,
@@ -501,6 +535,63 @@ impl World {
         self.call("later", |_, f| f.call::<_, f64>(())).ok().filter(|&ms| ms > 0.0 && ms <= 60_000.0)
     }
 
+    /// Let a DevTools client see and drive this document.
+    pub fn attach(&self) -> Result<(), String> {
+        self.arm();
+        self.ctx.with(|ctx| {
+            let run = || {
+                let api = self.api.clone().restore(&ctx)?;
+                api.get::<_, Function>("attach")?.call::<_, ()>((rquickjs::function::This(api.clone()), CDP))
+            };
+            run().catch(&ctx).map_err(|e| describe(&e))
+        })
+    }
+
+    /// Pass on a client's request. The answer arrives among the notes, perhaps later.
+    pub fn cdp(&self, id: u64, method: &str, params: &str) {
+        self.host.borrow_mut().fresh();
+        self.log_err(self.call("cdp", |_, f| f.call((id, method, params))));
+        self.drain();
+    }
+
+    /// Let the page run for a moment without blocking: whatever is due or has
+    /// arrived, and up to `credit` milliseconds of timers ahead of their time.
+    pub fn step(&self, elapsed: f64, credit: &mut f64) -> bool {
+        self.host.borrow_mut().now += elapsed;
+        let start = Instant::now();
+        let mut busy = false;
+        while start.elapsed() < Duration::from_millis(50) {
+            self.drain();
+            {
+                let h = self.host.borrow();
+                if h.nav.is_some() || h.traverse.is_some() {
+                    return true;
+                }
+            }
+            match self.call("tick", |_, f| f.call::<_, bool>(())) {
+                Ok(true) => {
+                    busy = true;
+                    continue;
+                }
+                Ok(false) => {}
+                Err(e) => self.log_err(Err(e)),
+            }
+            if let Ok((id, r)) = self.recv.try_recv() {
+                self.deliver(id, r);
+                busy = true;
+                continue;
+            }
+            let next = self.call("next", |_, f| f.call::<_, f64>(())).unwrap_or(-1.0);
+            let ahead = next - self.now();
+            if next < 0.0 || ahead > *credit || !self.host.borrow().pending.is_empty() {
+                break;
+            }
+            *credit -= ahead.max(0.0);
+            self.host.borrow_mut().now = next.max(self.now());
+        }
+        busy
+    }
+
     pub fn click(&self, id: Id) -> Result<(), String> {
         self.call("click", |_, f| f.call((id,)))
     }
@@ -615,7 +706,7 @@ fn buffer(a: &ArrayBuffer) -> Vec<u8> {
 }
 
 fn page_request(method: String, url: String, headers: Vec<String>, body: TypedArray<u8>) -> Request {
-    let headers = headers.chunks_exact(2).map(|c| (c[0].clone(), c[1].clone())).collect();
+    let headers = headers.as_chunks::<2>().0.iter().map(|c| (c[0].clone(), c[1].clone())).collect();
     Request { method, url, headers, body: bytes(&body) }
 }
 
@@ -675,6 +766,21 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
         }};
     }
 
+    def!("reply", |h, id: u64, ok: bool, json: String| h.notes.push(Note::Reply(id, ok, json)));
+    def!("emit", |h, method: String, json: String| if h.notes.len() < 100_000 {
+        h.notes.push(Note::Event(method, json));
+    });
+    // Undefined when no one can be asked.
+    def_try!("ask", |c, h, kind: String, text: String, default: String| {
+        let ask = h.borrow().ask.clone();
+        match ask {
+            None => Ok(Value::new_undefined(c.clone())),
+            Some(f) => match f(&h, &kind, &text, &default) {
+                Some(s) => s.into_js(&c),
+                None => Ok(Value::new_null(c.clone())),
+            },
+        }
+    });
     def!("type", |h, id: Id| match h.dom.node(id).data {
         Data::Element(_) => 1,
         Data::Text(_) => 3,
@@ -896,7 +1002,7 @@ fn bindings<'js>(ctx: &Ctx<'js>, host: &Shared) -> rquickjs::Result<Object<'js>>
     });
     def_try!("random", |c, h, n: usize| {
         let mut b = vec![0u8; n.min(65536)];
-        let (replaying, seed) = { let mut h = h.borrow_mut(); h.now += 0.01; (h.net.replaying, h.now.to_bits()) };
+        let (replaying, seed) = { let mut h = h.borrow_mut(); h.drawn += 1; (h.net.replaying, (h.net.epoch_ms ^ h.drawn).wrapping_mul(0x9e37_79b9_7f4a_7c15)) };
         if replaying {
             // Repeatable, and only ever used against a tape.
             let mut x = seed | 1;

@@ -17,3 +17,6 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - if: runner.os == 'Linux'
+        working-directory: tests/clients
+        run: npm ci && npm test

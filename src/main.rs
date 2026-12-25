@@ -1,3 +1,4 @@
+mod cdp;
 mod dom;
 mod extract;
 mod job;
@@ -142,6 +143,18 @@ enum Command {
         job: bool,
         #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=32))]
         parallel: u8,
+    },
+    /// Let Playwright, Puppeteer or another DevTools client drive this browser
+    Serve {
+        /// Port to listen on, on this computer only; 0 picks a free one
+        #[arg(long, default_value_t = 9222)]
+        port: u16,
+    },
+    /// Print the guide that teaches an AI assistant to use this browser
+    Skill {
+        /// A short note for an assistant's memory or custom instructions instead of a SKILL.md
+        #[arg(long)]
+        memory: bool,
     },
     /// Serve the Model Context Protocol on stdin and stdout
     Mcp,
@@ -335,6 +348,11 @@ fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Opt
                     }
                 }
             });
+            Ok(0)
+        }
+        Command::Serve { port } => cdp::serve(port, net, session.take().map(|s| s.path), lim, STACK).map(|_| 0),
+        Command::Skill { memory } => {
+            print!("{}", if memory { include_str!("../skills/memory.md") } else { include_str!("../skills/netrai/SKILL.md") });
             Ok(0)
         }
         Command::Mcp => mcp::serve(net, storage, session, lim).map(|_| 0),

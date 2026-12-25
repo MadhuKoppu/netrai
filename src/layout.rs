@@ -169,15 +169,29 @@ pub struct Layout {
     view: View,
 }
 
-const EXTRA_CSS: &str = "slot { display: contents } dialog:not([open]) { display: none }";
+/// What the renderer's own defaults leave out, sized as Chrome sizes it.
+const EXTRA_CSS: &str = r#"
+slot { display: contents }
+dialog:not([open]) { display: none }
+input, select, button, textarea { font-size: 13.3333px }
+input:not([type]), input[type=text], input[type=search], input[type=email], input[type=password], input[type=tel], input[type=url], input[type=number] { width: 147px }
+input[type=file] { width: 253px; height: 21px }
+select { display: inline-flex; border: 1px solid #767676; border-radius: 2px; background: white; color: black; padding: 0 4px; min-width: 22px; min-height: 17px; white-space: nowrap }
+select::after { content: "\25BE"; padding-left: 4px }
+select optgroup { display: contents }
+option[selected] { display: block }
+"#;
 
 impl Layout {
     /// Lay the page out as it stands. None if the page defeated the renderer.
-    pub fn new(dom: &Dom, base: &Url, assets: &Arc<Assets>, view: View, scroll: (f64, f64), patience: Duration) -> Option<Layout> {
+    pub fn new(dom: &Dom, base: &Url, assets: &Arc<Assets>, view: View, scroll: (f64, f64), pointer: Option<(f64, f64)>, patience: Duration) -> Option<Layout> {
         quietly(|| {
             let mut l = Layout::build(dom, base, assets, view);
             l.finish(assets, patience);
             l.doc.set_viewport_scroll(Point { x: scroll.0, y: scroll.1 });
+            if let Some((x, y)) = pointer {
+                l.hover(x, y);
+            }
             l
         })
     }
@@ -226,6 +240,13 @@ impl Layout {
     pub fn rect(&self, id: Id) -> Option<Rect> {
         let r = self.doc.get_client_bounding_rect(*self.to.get(&id)?)?;
         Some(Rect { x: r.x, y: r.y, width: r.width, height: r.height })
+    }
+
+    /// Rest the pointer somewhere, which can restyle what is there.
+    pub fn hover(&mut self, x: f64, y: f64) {
+        if self.doc.set_hover_to(x as f32, y as f32) {
+            self.doc.resolve_at_frame_time();
+        }
     }
 
     pub fn scroll(&mut self, to: (f64, f64)) {
@@ -289,7 +310,7 @@ impl Layout {
         self.doc.set_viewport_scroll(scroll);
         let mut pixels = pixels.ok_or("the renderer failed on this page")?;
         // Whatever the page left unpainted is white paper; colours are premultiplied.
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             let rest = 255 - p[3];
             p.iter_mut().for_each(|c| *c = c.saturating_add(rest));
         }

@@ -322,3 +322,78 @@ fn agent_is_told_when_nothing_happens() {
     assert!(m.tool("click", json!({"ref": 99})).starts_with("ERROR no element"));
     assert!(m.tool("network", json!({"body": 1})).contains("alpha"));
 }
+
+#[test]
+fn takes_pictures() {
+    let file = std::env::temp_dir().join(format!("netrai-{}.png", std::process::id()));
+    let shot = |more: &[&str]| {
+        let url = format!("{}/form", base());
+        let o = netrai(&[&["--allow-private", "shot", &url, "-o", file.to_str().unwrap()], more].concat());
+        assert!(o.status.success(), "{o:?}");
+        let png = std::fs::read(&file).unwrap();
+        let n = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert!(png.starts_with(b"\x89PNG"));
+        ((n(16), n(20)), String::from_utf8(o.stdout).unwrap())
+    };
+    assert_eq!(shot(&["--size", "640x480", "--scale", "2"]).0, (1280, 960));
+    let (button, _) = shot(&["--select", "button"]);
+    assert!(button.0 < 100 && button.1 < 50, "{button:?}");
+    assert!(shot(&["--labels"]).1.contains("button \"Send\""));
+    let _ = std::fs::remove_file(&file);
+
+    let mut m = Mcp::start();
+    m.tool("open", json!({"url": format!("{}/form", base())}));
+    let v = m.send("tools/call", json!({"name": "screenshot", "arguments": {"labels": true}}));
+    let image = v["result"]["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").unwrap();
+    assert_eq!(image["mimeType"], "image/png");
+    assert!(image["data"].as_str().unwrap().starts_with("iVBOR"));
+}
+
+#[test]
+fn serves_devtools_clients_but_not_web_pages() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_netrai")).args(["--allow-private", "serve", "--port", "0"]).env("NO_PROXY", "127.0.0.1").stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let address = line.trim().rsplit("http://").next().unwrap().to_string();
+    let get = |extra: &str| {
+        let mut s = TcpStream::connect(&address).unwrap();
+        write!(s, "GET /json/version HTTP/1.1\r\nHost: {address}\r\n{extra}\r\n").unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    assert!(get("").contains("webSocketDebuggerUrl"));
+    assert!(get("Origin: https://evil.example\r\n").starts_with("HTTP/1.1 403"));
+
+    let (mut ws, _) = tungstenite::connect(format!("ws://{address}/devtools/browser/netrai")).unwrap();
+    let mut id = 0;
+    let mut call = |session: Option<&str>, method: &str, params: Value| {
+        id += 1;
+        ws.send(tungstenite::Message::text(json!({"id": id, "sessionId": session.unwrap_or(""), "method": method, "params": params}).to_string())).unwrap();
+        loop {
+            let v: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+            if v["id"] == id {
+                return v;
+            }
+        }
+    };
+    let target = call(None, "Target.createTarget", json!({"url": "about:blank"}))["result"]["targetId"].clone();
+    let v = call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true}));
+    let session = v["result"]["sessionId"].as_str().unwrap().to_string();
+    let s = Some(session.as_str());
+    let v = call(s, "Page.navigate", json!({"url": format!("{}/hello", base())}));
+    assert!(v["result"]["loaderId"].is_string(), "{v}");
+    let v = call(s, "Runtime.evaluate", json!({"expression": "Promise.resolve(6 * 7)", "awaitPromise": true, "returnByValue": true}));
+    assert_eq!(v["result"]["result"]["value"], 42, "{v}");
+    let v = call(s, "Page.printToPDF", json!({}));
+    assert!(v["error"]["message"].as_str().unwrap().contains("PDF"), "{v}");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn teaches_assistants() {
+    let text = |args: &[&str]| String::from_utf8(netrai(args).stdout).unwrap();
+    assert!(text(&["skill"]).starts_with("---"));
+    assert!(text(&["skill", "--memory"]).len() < 1500, "the memory note has to fit in small memories");
+}
