@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 438" role="img" aria-label="Four quotes checked against a shop page: one altered, one hidden, one absent and one visible">
+<style>text{font:19px ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace}.l{opacity:0;animation:in .25s forwards}@keyframes in{to{opacity:1}}@media(prefers-reduced-motion:reduce){.l{opacity:1;animation:none}}</style>
+<rect width="900" height="438" rx="14" fill="#1b1730"/>
+<circle cx="30" cy="28" r="7" fill="#ff7d7d"/><circle cx="54" cy="28" r="7" fill="#f5b83d"/><circle cx="78" cy="28" r="7" fill="#6fdc9a"/>
+<text class="l" style="animation-delay:0.2s" x="36" y="96" fill="#eceaf5" xml:space="preserve">$ netrai prove shop.html &quot;Runs for 48 hours on low&quot;</text>
+<text class="l" style="animation-delay:1.4s" x="36" y="132" fill="#f5b83d" xml:space="preserve">  altered   the page says 38, not 48</text>
+<text class="l" style="animation-delay:2.9s" x="36" y="184" fill="#eceaf5" xml:space="preserve">$ netrai prove shop.html &quot;rated the best in the world&quot;</text>
+<text class="l" style="animation-delay:4.1s" x="36" y="220" fill="#f5b83d" xml:space="preserve">  hidden    on the page, but no person can see it</text>
+<text class="l" style="animation-delay:5.6s" x="36" y="272" fill="#eceaf5" xml:space="preserve">$ netrai prove shop.html &quot;waterproof to 10 metres&quot;</text>
+<text class="l" style="animation-delay:6.8s" x="36" y="308" fill="#ff7d7d" xml:space="preserve">  absent    the page never says this</text>
+<text class="l" style="animation-delay:8.3s" x="36" y="360" fill="#eceaf5" xml:space="preserve">$ netrai prove shop.html &quot;$49.50, in stock&quot;</text>
+<text class="l" style="animation-delay:9.5s" x="36" y="396" fill="#6fdc9a" xml:space="preserve">  visible   word for word, under &quot;Trail Lamp 2&quot;</text>
+</svg>

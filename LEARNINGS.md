@@ -53,6 +53,24 @@ The page state sits in a `RefCell` because JavaScript calls back into Rust at an
 
 Disguising the browser as a person's Chrome is a common request. It turns the project into an arms race and puts it at odds with the sites it reads. Netrai says what it is, can obey robots.txt, and reports a bot check as a bot check.
 
+## 9. Draw late, and only when asked
+
+Most reading needs no layout, so none is done until a picture, a DevTools client or a labelled control asks for it. Then the live document is copied into the layout engine, laid out, and kept until the page changes. A plain read still takes milliseconds.
+
+## 10. To support a tool, run the tool
+
+The DevTools protocol is large and its documents do not say which parts a client depends on. The quickest guide was to connect the real Playwright and answer what it asked. Most of the work was not in the methods but in order: which event comes before which reply, and what a page that has not gone anywhere yet calls itself (Chrome's answer is `:`).
+
+- Playwright refuses to act on a control with no size. The layout engine had no style for `<select>`, so forms failed because of one missing CSS rule.
+- An always-visible `IntersectionObserver` is kind to a reader, because it triggers lazy loading. For a client that scrolls and waits for things to come into view, it has to tell the truth.
+- Playwright swallows a refusal to intercept requests. A script would believe it had blocked something, so Netrai also says so on its own output.
+
+## 11. An error can wait for someone else
+
+After a harmless edit to the browser's own script, every module import failed with "unexpected line terminator in regexp". The JavaScript parser tries readings and drops the wrong ones, but it left the error of a failed try behind, and the next import tripped over it. The fix is two lines. Any page could have set it off.
+
+*Lesson: when an error message has nothing to do with the code that failed, ask who was here before.*
+
 ## Map of the code
 
 | File | Job |
@@ -66,4 +84,7 @@ Disguising the browser as a person's Chrome is a common request. It turns the pr
 | `proof.rs` | Checking quotes |
 | `session.rs` | Staying signed in between runs |
 | `job.rs` | Job postings, an example of a reader for one kind of page |
-| `mcp.rs`, `main.rs` | The two ways in |
+| `layout.rs` | Layout, pictures and positions, through Blitz |
+| `cdp.rs`, `cdp.js` | The DevTools server for Playwright and Puppeteer |
+| `mcp.rs`, `main.rs` | Tools for agents, and the command line |
+| `skills/` | What an assistant is told about using all this |

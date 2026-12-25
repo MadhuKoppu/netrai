@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-label="Netrai: the browser that can prove what it read">
+<rect width="1280" height="360" rx="20" fill="#1b1730"/>
+<g transform="translate(1010 180)"><path d="M-190 0Q0-170 190 0Q0 170-190 0Z" fill="none" stroke="#f5b83d" stroke-width="10" stroke-linejoin="round"/><circle r="66" fill="#f5b83d"/><circle r="66" fill="none" stroke="#1b1730" stroke-width="4"/><path d="M-30 2L-8 25L34-24" fill="none" stroke="#1b1730" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g font-family="-apple-system, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#fff">
+<text x="72" y="172" font-size="112" font-weight="800" letter-spacing="-3">Netrai</text>
+<text x="76" y="232" font-size="33" fill="#f5b83d" font-weight="600">Your agent read the page. Now prove it.</text>
+<text x="76" y="282" font-size="24" fill="#c9c4de">A browser for AI agents, in one small program.</text>
+</g></svg>
