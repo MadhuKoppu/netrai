@@ -7,7 +7,6 @@ license = "Apache-2.0"
 repository = "https://github.com/MadhuKoppu/netrai"
 keywords = ["browser", "headless", "ai", "agents", "mcp"]
 categories = ["command-line-utilities", "web-programming"]
-homepage = "https://github.com/MadhuKoppu/netrai"
 readme = "README.md"
 exclude = [".github", "tests", "packaging", "deny.toml", ".gitattributes"]
 

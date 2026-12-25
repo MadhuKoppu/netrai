@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Use a finished program the way a person would: smoke.sh PROGRAM VERSION
-set -euo pipefail
+set -eEuo pipefail
+trap 'echo "failed at line $LINENO: $BASH_COMMAND"' ERR
 netrai=$1
 cd "$(dirname "$0")/.."
 export NO_PROXY=127.0.0.1
@@ -23,6 +24,7 @@ if "$netrai" --allow-private prove "$page" "$false_quote" > /dev/null; then echo
 "$netrai" --allow-private shot "$page" -o smoke.png
 [ "$(wc -c < smoke.png)" -gt 10000 ]
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | "$netrai" mcp | grep '"prove"' > /dev/null
-[ -n "${OFFLINE:-}" ] || "$netrai" fetch https://example.com | grep "Example Domain" > /dev/null
+# Over the real network, to see that certificates are checked and found.
+[ -n "${OFFLINE:-}" ] || "$netrai" fetch https://raw.githubusercontent.com/MadhuKoppu/netrai/main/LICENSE | grep "Apache License" > /dev/null
 "$netrai" skill | grep "name: netrai" > /dev/null
 echo "all good"
