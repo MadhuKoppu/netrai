@@ -15,5 +15,5 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Version and system, placeholder: netrai 0.2.0 on Windows 11 }
+    attributes: { label: Version and system, placeholder: netrai 0.2.1 on Windows 11 }
     validations: { required: true }

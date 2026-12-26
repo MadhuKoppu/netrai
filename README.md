@@ -24,7 +24,7 @@ Netrai is a browser for AI agents that answers one question no other step in the
 
 **It also says when a true quote misleads.** `visible` can come with a `caution`: the price is crossed out, the sentence starts with "Returns are not", the words come from two separate boxes, or the text is cut off on screen.
 
-[Seventy-one pages built to fool it](tests/traps.txt) run as a test on every change. Know a trick that gets past? [Send it](https://github.com/MadhuKoppu/netrai/issues/new/choose).
+[Seventy-seven pages built to fool it](tests/traps.txt) run as a test on every change. Know a trick that gets past? [Send it](https://github.com/MadhuKoppu/netrai/issues/new/choose).
 
 Every check carries a receipt: URL, HTTP status, time and the SHA-256 of the document. Record a visit to a **tape** and the proof still works offline, after the page has changed or gone.
 
