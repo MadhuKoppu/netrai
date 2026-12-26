@@ -1,6 +1,6 @@
 [package]
 name = "netrai"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "A headless browser for AI agents that can prove what it read"
 license = "Apache-2.0"

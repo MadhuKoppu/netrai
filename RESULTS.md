@@ -6,7 +6,7 @@ Checked on 25 December 2026 on Linux x64: the quote checks, hostile pages and sp
 
 Yes, and version 0.1.0 often was. We wrote 56 pages meant to trick it, and it got 20 right. White text on white passed as visible, crossed-out prices passed without a word, "(1,200)" matched "1,200", and part of a Chinese sentence was called absent.
 
-Version 0.2.0 gets all 56 right, and 15 more added since. They were used to build it, so this shows that known tricks are covered and says little about unknown ones. All of them are in [tests/traps.txt](tests/traps.txt).
+Version 0.2.1 gets all 56 right, and 21 more added since. They were used to build it, so this shows that known tricks are covered and says little about unknown ones. All of them are in [tests/traps.txt](tests/traps.txt).
 
 The other mistake would be to call honest text hidden. To check that, 6 to 14 passages that Chrome was showing on each of 18 public pages (252 in all, from Wikipedia, MDN, GOV.UK, IKEA, crates.io and others) were given to `prove`:
 

@@ -28,6 +28,7 @@ jobs:
       attestations: write
       artifact-metadata: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-22.04, name: linux-x64 }
@@ -55,6 +56,7 @@ jobs:
     permissions:
       contents: write # drafts are visible only to those who can edit them
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, name: linux-x64 }
@@ -139,3 +141,18 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
       - if: env.CARGO_REGISTRY_TOKEN != ''
         run: cargo publish --locked
+
+  # npm trusts this file by name, so there is no token to keep or lose.
+  npm:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern netrai-npm.tgz
+          npx --yes npm@11 publish ./netrai-npm.tgz

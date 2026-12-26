@@ -161,7 +161,9 @@ pub fn check(d: &Dom, mut layout: Option<&mut Layout>, quote: &str) -> Proof {
     }
     let vis = Visibility::new(d).strict();
     let pieces = passage::pieces(d, &vis, layout.as_deref());
-    let page = passage::words(&pieces, |p| !p.hidden);
+    // Margins are read as spaces only if that finds the quote, because a large first letter has them too.
+    let read = |gaps| passage::words(&pieces, gaps, |p| !p.hidden);
+    let page = Some(read(true)).filter(|p| positions(&read(false), &q).is_empty() && !positions(p, &q).is_empty()).unwrap_or_else(|| read(false));
     // The plainest occurrence speaks for the page.
     let mut best: Option<(usize, Vec<String>)> = None;
     for at in positions(&page, &q).into_iter().take(MAX_LOOKS) {
@@ -189,7 +191,7 @@ pub fn check(d: &Dom, mut layout: Option<&mut Layout>, quote: &str) -> Proof {
         out.caution = caution;
         return out;
     }
-    let all = passage::words(&pieces, |_| true);
+    let all = passage::words(&pieces, false, |_| true);
     let undrawn = positions(&page, &q).first().map(|&at| context(&page, at, q.len()));
     if let Some(found) = undrawn.or_else(|| positions(&all, &q).first().map(|&at| context(&all, at, q.len()))) {
         out.verdict = Verdict::Hidden;

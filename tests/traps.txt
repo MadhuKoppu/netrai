@@ -72,3 +72,9 @@ full width digits | visible | Price 1200 yen each | <p>Price &#xff11;&#xff12;&#x
 year in brackets | visible | Founded in 1999 by Ann | <p>Founded in (1999) by Ann</p>
 second copy hidden | visible | secret words here now | <p style="display:none">secret words here now</p><p>secret words here now</p>
 light grey | visible | secret words here now | <p style="color:#bbb">secret words here now</p>
+margin as space | visible | Hacker News | <style>b{margin-right:5px}</style><p><b><a href=a>Hacker News</a></b><a href=b>new</a></p>
+padding as space | visible | Sign in | <style>a{padding:0 8px}</style><p><a href=a>Sign in</a><a href=b>Register</a></p>
+large first letter | visible | Once upon a time | <style>.d{font-size:40px;margin-right:6px}</style><p><span class=d>O</span>nce upon a time</p>
+no margin | absent/altered | safe to eat | <p><b>un</b>safe to eat</p>
+margin in number | absent/altered | costs $1 | <style>i{margin-left:4px}</style><p>It costs $1<i>000</i></p>
+margin sign | absent/altered | Growth was 5% | <style>i{margin-left:4px}</style><p>Growth was -<i>5%</i></p>

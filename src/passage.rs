@@ -29,6 +29,8 @@ pub struct Piece {
     pub hidden: bool,
     pub struck: bool,
     raised: bool,
+    /// Set apart from the text before it by a margin or padding alone.
+    gap: bool,
     /// Counts up at every boundary between blocks.
     block: usize,
     /// The table row it is in, if any.
@@ -52,7 +54,7 @@ pub struct Word {
 
 /// Every piece of text in the document in reading order, code and styles aside.
 pub fn pieces(d: &Dom, vis: &Visibility, layout: Option<&Layout>) -> Vec<Piece> {
-    let mut w = Walk { d, vis, layout, out: vec![], hosts: vec![], block: 0 };
+    let mut w = Walk { d, vis, layout, out: vec![], hosts: vec![], block: 0, gap: false };
     w.node(DOC, State::default(), 0);
     w.out
 }
@@ -73,6 +75,7 @@ struct Walk<'a> {
     out: Vec<Piece>,
     hosts: Vec<Id>,
     block: usize,
+    gap: bool,
 }
 
 /// Deeper than any real page, and shallow enough for the stack.
@@ -81,7 +84,7 @@ const MAX_DEPTH: usize = 600;
 impl Walk<'_> {
     fn put(&mut self, node: Id, kind: Kind, text: String, s: State) {
         if !text.is_empty() {
-            self.out.push(Piece { node, kind, text, hidden: s.hidden, struck: s.struck, raised: s.raised, block: self.block, row: s.row });
+            self.out.push(Piece { node, kind, text, hidden: s.hidden, struck: s.struck, raised: s.raised, gap: std::mem::take(&mut self.gap), block: self.block, row: s.row });
         }
     }
 
@@ -100,7 +103,8 @@ impl Walk<'_> {
         if matches!(tag, "script" | "style" | "datalist") || depth > MAX_DEPTH {
             return;
         }
-        let value = |p: &str| self.layout.and_then(|l| l.style(id, p)).unwrap_or_default();
+        let layout = self.layout;
+        let value = |p: &str| layout.and_then(|l| l.style(id, p)).unwrap_or_default();
         let display = value("display");
         s.hidden |= self.vis.hidden(id) || display == "none" || matches!(tag, "head" | "noscript" | "template" | "noframes" | "iframe" | "object" | "audio" | "video" | "canvas");
         s.struck |= matches!(tag, "del" | "s" | "strike") || value("text-decoration-line").contains("line-through");
@@ -114,6 +118,9 @@ impl Walk<'_> {
             !matches!(&*display, "inline" | "contents" | "inline-block" | "ruby" | "ruby-base") && !(s.drawing && tag != "text")
         };
         self.block += block as usize;
+        // About the width of a space.
+        let apart = |side: &str| ["margin", "padding"].iter().filter_map(|p| value(&format!("{p}-{side}")).strip_suffix("px")?.parse::<f32>().ok()).sum::<f32>() >= 3.0;
+        self.gap |= !s.hidden && apart("left");
         match tag {
             "input" => {
                 let kind = d.attr(id, "type").unwrap_or("text").to_ascii_lowercase();
@@ -163,6 +170,7 @@ impl Walk<'_> {
                 }
             }
         }
+        self.gap |= !s.hidden && apart("right");
         self.block += block as usize;
     }
 }
@@ -226,7 +234,8 @@ pub fn fold(word: &str) -> String {
 }
 
 /// Split into words the pieces that `keep` accepts, as if the others were not there.
-pub fn words(pieces: &[Piece], keep: impl Fn(&Piece) -> bool) -> Vec<Word> {
+/// With `gaps`, a margin between two letters parts words like a space does.
+pub fn words(pieces: &[Piece], gaps: bool, keep: impl Fn(&Piece) -> bool) -> Vec<Word> {
     let mut out: Vec<Word> = vec![];
     let mut now = Word { spaced: true, ..Default::default() };
     // Where the raised ending starts, and the text to fold.
@@ -262,6 +271,9 @@ pub fn words(pieces: &[Piece], keep: impl Fn(&Piece) -> bool) -> Vec<Word> {
             if !attached(c) && !now.raw.is_empty() && (alone || now.raw.chars().next().is_some_and(unspaced)) {
                 finish(&mut now, &mut text, &mut base, false);
             }
+            if gaps && p.gap && at == 0 && c.is_alphabetic() && text.ends_with(char::is_alphabetic) {
+                finish(&mut now, &mut text, &mut base, true);
+            }
             if p.raised && base.is_none() && !text.is_empty() {
                 base = Some(text.len());
                 text.push('^');
@@ -281,8 +293,8 @@ pub fn words(pieces: &[Piece], keep: impl Fn(&Piece) -> bool) -> Vec<Word> {
 
 /// The words of a quotation, which has no markup.
 pub fn quoted(quote: &str) -> Vec<Word> {
-    let p = Piece { node: DOC, kind: Kind::Text, text: quote.into(), hidden: false, struck: false, raised: false, block: 0, row: None };
-    words(&[p], |_| true)
+    let p = Piece { node: DOC, kind: Kind::Text, text: quote.into(), hidden: false, struck: false, raised: false, gap: false, block: 0, row: None };
+    words(&[p], false, |_| true)
 }
 
 /// Words put back together as running text.
