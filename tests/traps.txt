@@ -78,3 +78,14 @@ large first letter | visible | Once upon a time | <style>.d{font-size:40px;margi
 no margin | absent/altered | safe to eat | <p><b>un</b>safe to eat</p>
 margin in number | absent/altered | costs $1 | <style>i{margin-left:4px}</style><p>It costs $1<i>000</i></p>
 margin sign | absent/altered | Growth was 5% | <style>i{margin-left:4px}</style><p>Growth was -<i>5%</i></p>
+transparent low on a page that fits | hidden | secret words here now | <style>body{font:16px/18px serif;margin:0}p,div{margin:0}</style><div style="height:270px"></div><p>Lines of dark text above the secret</p><p style="color:transparent">secret words here now</p><p>Lines of dark text under the secret</p>
+white on white low on a page that fits | hidden | secret words here now | <style>body{font:16px/18px serif;margin:0}p,div{margin:0}</style><div style="height:270px"></div><p>Lines of dark text above the secret</p><p style="color:#fff">secret words here now</p><p>Lines of dark text under the secret</p>
+scale 0 low on a page that fits | hidden | secret words here now | <style>body{font:16px/18px serif;margin:0}p,div{margin:0}</style><div style="height:270px"></div><p>Lines of dark text above the secret</p><p style="transform:scale(0)">secret words here now</p><p>Lines of dark text under the secret</p>
+inline opacity .01 | hidden | secret words here now | <p>Some <span style="opacity:.01">secret words here now</span> more</p>
+inline opacity in steps | hidden | secret words here now | <p>Some <b style="opacity:.1"><i style="opacity:.1;color:#00f">secret words here now</i></b> more</p>
+inline opacity on a box | hidden | secret words here now | <p>Some <span style="opacity:.01"><b style="display:inline-block">secret words here now</b></span> more</p>
+inline filter | hidden | secret words here now | <p>Some <span style="filter:opacity(.01)">secret words here now</span> more</p>
+inline opacity .6 | visible | secret words here now | <p>Some <span style="opacity:.6">secret words here now</span> more</p>
+faint gradient text | hidden | secret words here now | <p style="opacity:.01"><span style="background:linear-gradient(#036,#630);background-clip:text;color:transparent">secret words here now</span></p>
+text fill colour | visible | secret words here now | <p style="-webkit-text-fill-color:#036">secret words here now</p>
+positioned below the rest | visible | secret words here now | <p>top</p><p style="position:absolute;top:3500px">secret words here now</p>
