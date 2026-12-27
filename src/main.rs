@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 const STACK: usize = 512 * 1024 * 1024;
 
 #[derive(Parser)]
-#[command(version, about = "A browser for AI agents that can prove what it read", after_help = "Exit codes: 0 read normally, 1 failed, 2 bad usage, 3 loaded but not readable (see the outcome),\n4 deadline passed, 5 quote not visible on the page.")]
+#[command(version, about = "The browser for AI agents. Opens real websites and lets an agent read, click, type and sign in.", after_help = "Exit codes: 0 read normally, 1 failed, 2 bad usage, 3 loaded but not readable (see the outcome),\n4 deadline passed, 5 quote not visible on the page.")]
 struct Cli {
     #[command(flatten)]
     common: Common,

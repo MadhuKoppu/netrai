@@ -1,3 +1,5 @@
+@font-face { font-family: Inter; src: url(fonts/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap }
 :root { color-scheme: light; --ink: #17131f; --soft: #5b5566; --sun: #ffb224; --line: #e6e2ea; --mist: #f5f3f7; --pin: #d0104c; --grey: #9c95a8;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; --sans: Inter, system-ui, sans-serif }
 * { box-sizing: border-box; min-width: 0 }
