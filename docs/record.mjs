@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const { chromium } = createRequire(new URL('../tests/clients/', import.meta.url))('playwright-core');
-const here = name => new URL(name, import.meta.url), chrome = process.env.CHROME, tape = process.env.TAPES;
+const here = name => new URL(name, import.meta.url);
 const fill = value => control => control.fill(value), click = control => control.click(), look = null;
 const enter = async (control, page) => { await control.press('Enter'); await page.waitForURL(/search=/); };
 
@@ -25,7 +25,7 @@ const tasks = {
     ['p a[title="Google Chrome"]', look], ['p a[title="Google Chrome"]', look]],
 };
 
-const press = await (await chromium.launch(chrome ? { executablePath: chrome } : { channel: 'chrome' })).newPage({ viewport: { width: 1200, height: 630 } });
+const press = await (await chromium.launch({ channel: 'chrome' })).newPage({ viewport: { width: 1200, height: 630 } });
 const webp = png => press.evaluate(async png => {
   const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]));
   const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
@@ -36,7 +36,7 @@ const webp = png => press.evaluate(async png => {
 fs.rmSync(here('shots'), { recursive: true, force: true }); fs.mkdirSync(here('shots'));
 const boxes = {};
 await Promise.all(Object.entries(tasks).map(async ([name, [url, ...steps]]) => {
-  const server = spawn(path.resolve(process.argv[2]), [...(tape ? ['--replay', `${tape}/${name}.tape`] : []), 'serve', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const server = spawn(path.resolve(process.argv[2]), ['serve', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => server.kill());
   const [ready] = await once(server.stdout, 'data'), netrai = await chromium.connectOverCDP(String(ready).match(/http:\S+/)[0]);
   const page = await (await netrai.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })).newPage();
@@ -51,7 +51,7 @@ await Promise.all(Object.entries(tasks).map(async ([name, [url, ...steps]]) => {
     const control = page.locator(target).first(), b = await control.boundingBox();
     if (name === 'fact' && !act) { // From "Google Chrome" to the end of "market share)".
       const end = await page.locator('p:has(a[title="Google Chrome"]) a:text-is("market share")').first().boundingBox();
-      if (end.y === b.y) b.width = end.x + end.width + 6 - b.x;
+      if (end.y === b.y) b.width = end.x + end.width + 9 - b.x;
     }
     boxes[name].push([b.x, b.y, b.width, b.height].map(Math.round));
     if (act) { await act(control, page); await page.waitForTimeout(500); await save(i + 1); }
