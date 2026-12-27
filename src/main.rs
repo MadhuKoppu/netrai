@@ -8,9 +8,11 @@ mod mcp;
 mod net;
 mod page;
 mod passage;
+mod pdf;
 mod proof;
 mod selector;
 mod session;
+mod steps;
 mod style;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -73,6 +75,8 @@ enum Format {
     Text,
     Snapshot,
     Links,
+    /// Each table's rows, as JSON
+    Tables,
     /// What the page states for machines, such as products, articles and events
     Data,
     Html,
@@ -100,9 +104,25 @@ enum Command {
         /// Wait for a CSS selector to match first
         #[arg(long, value_name = "SELECTOR")]
         wait_for: Option<String>,
+        /// Print only the parts of the page that have these words
+        #[arg(long, value_name = "WORDS", conflicts_with_all = ["json", "network", "eval"])]
+        find: Option<String>,
         /// Run JavaScript in the page and print its result instead
         #[arg(long, value_name = "CODE")]
         eval: Option<String>,
+    },
+    /// Open a page, take steps on it, and print where that led
+    #[command(after_help = "Steps name a control by its label, or by its number in a snapshot:\n  open URL            fill NAME = VALUE   press KEY         wait TEXT\n  click NAME          confirm NAME        press KEY in NAME back\n\n`confirm` clicks and answers OK if the page asks \"Are you sure?\"; `click` answers Cancel.\nPut a password in a file or a pipe, one step per line, and pass - to read it from there:\n  netrai --session me.json do https://example.com/login - < steps.txt")]
+    Do {
+        url: String,
+        /// Such as "fill Email = ann@example.com" or "click Sign in"; - reads them from stdin
+        #[arg(required = true)]
+        steps: Vec<String>,
+        #[arg(long = "as", value_enum, default_value = "snapshot")]
+        format: Format,
+        /// Print a JSON object with the steps, outcome, receipt, warnings and content
+        #[arg(long)]
+        json: bool,
     },
     /// Save a picture of a page as a PNG
     Shot {
@@ -178,6 +198,7 @@ fn content(t: &mut Tab, f: Format, main: bool) -> Result<Value, String> {
         Format::Html => t.html()?.into(),
         Format::Links => json!(t.links()?),
         Format::Data => t.data()?,
+        Format::Tables => t.tables()?,
         Format::Snapshot => unreachable!("needs numbering"),
     })
 }
@@ -196,6 +217,25 @@ fn report(t: &mut Tab, start: Instant, f: Format, main: bool, network: bool) -> 
         v["network"] = json!(t.exchanges());
     }
     Ok(v)
+}
+
+/// The page on stdout, and anything to know about it on stderr.
+fn print_page(t: &mut Tab, f: Format, main: bool) -> Result<(), String> {
+    match f {
+        Format::Snapshot => print!("{}", t.snapshot()),
+        Format::Links => t.links()?.iter().for_each(|l| println!("{}\t{}", l.url, l.text)),
+        Format::Data => show(&t.data()?),
+        Format::Tables => println!("{}", t.tables()?),
+        f => print!("{}", content(t, f, main)?.as_str().unwrap_or_default()),
+    }
+    for w in t.warnings() {
+        eprintln!("netrai: warning: {w}");
+    }
+    let o = t.outcome();
+    if o != Outcome::Ok {
+        eprintln!("netrai: outcome: {} (HTTP {})", o.name(), t.status());
+    }
+    Ok(())
 }
 
 fn failed(url: &str, e: &str) -> Value {
@@ -242,7 +282,7 @@ fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Opt
     let start = Instant::now();
     let read_code = |o: Outcome| if o == Outcome::Ok { 0 } else { 3 };
     match command {
-        Command::Fetch { url, format, main, json, network, frames, wait_for, eval } => {
+        Command::Fetch { url, format, main, json, network, frames, wait_for, find, eval } => {
             watchdog(hard, &url);
             let json = json || network;
             let mut t = Tab::new(net.clone(), storage.clone(), lim);
@@ -271,19 +311,40 @@ fn dispatch(command: Command, net: Arc<Net>, storage: Storage, session: &mut Opt
                 show(&report(&mut t, start, format, main, network)?);
                 return Ok(read_code(o));
             }
-            match format {
-                Format::Snapshot => print!("{}", t.snapshot()),
-                Format::Links => t.links()?.iter().for_each(|l| println!("{}\t{}", l.url, l.text)),
-                Format::Data => show(&t.data()?),
-                f => print!("{}", content(&mut t, f, main)?.as_str().unwrap_or_default()),
-            }
-            for w in t.warnings() {
-                eprintln!("netrai: warning: {w}");
-            }
-            if o != Outcome::Ok {
-                eprintln!("netrai: outcome: {} (HTTP {})", o.name(), t.status());
+            match find {
+                Some(words) => print!("{}", t.find(&words)),
+                None => print_page(&mut t, format, main)?,
             }
             Ok(read_code(o))
+        }
+        Command::Do { url, steps, format, json } => {
+            let steps = if steps == ["-"] {
+                let lines = std::io::stdin().lines().collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+                lines.into_iter().filter(|l| !l.trim().is_empty()).collect()
+            } else {
+                steps
+            };
+            // Any step may load a page.
+            watchdog(hard * (steps.len() as u32 + 1), &url);
+            let mut t = Tab::new(net.clone(), storage.clone(), lim);
+            t.open(&url)?;
+            let (done, error, _) = t.steps(&steps);
+            let o = t.outcome();
+            if json {
+                let mut v = report(&mut t, start, format, false, false)?;
+                v["steps"] = json!(done);
+                if let Some(e) = &error {
+                    v["error"] = json!(e);
+                }
+                show(&v);
+            } else {
+                done.iter().for_each(|l| eprintln!("netrai: {l}"));
+                print_page(&mut t, format, false)?;
+                if let Some(e) = &error {
+                    eprintln!("netrai: {e}");
+                }
+            }
+            Ok(if error.is_some() { 1 } else { read_code(o) })
         }
         Command::Shot { url, output, full, select, labels, size, scale, wait_for } => {
             watchdog(hard + Duration::from_secs(20), &url);

@@ -334,6 +334,7 @@ const inserted = (nodes) => {
       list.filter((s) => fresh.delete(s)).forEach(runScript);
     }
     if (n.localName === 'link') loadSheet(n);
+    if (n.localName === 'style') setTimeout(() => n.dispatchEvent(new Event('load')));
     if (n.localName === 'iframe') setTimeout(() => n.dispatchEvent(new Event('load')));
   }
 };

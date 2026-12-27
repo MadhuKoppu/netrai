@@ -48,6 +48,14 @@ check('locators', async (p) => {
   assert.equal(await p.locator('button').count(), 10);
 });
 
+check('style and script tags', async (p) => {
+  await p.goto(B);
+  await p.addStyleTag({ content: 'h1{display:none}' });
+  await p.addScriptTag({ content: 'window.added = 1' });
+  assert.equal(await p.locator('h1').isVisible(), false);
+  assert.equal(await p.evaluate('added'), 1);
+});
+
 check('form', async (p) => {
   await p.goto(B);
   await p.getByLabel('Name').fill('Ann');

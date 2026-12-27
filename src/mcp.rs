@@ -22,19 +22,21 @@ fn tools() -> Value {
     let page = json!({"type": "integer", "description": "Page number from open. Defaults to the most recent."});
     let r = json!({"type": "integer", "description": "Number of the control in the snapshot."});
     let max = json!({"type": "integer", "description": "Cut the reply to this many characters. Default 20000."});
+    let find = json!({"type": "string", "description": "Show only the parts with these words."});
     let tool = |name: &str, about: &str, props: Value, need: &[&str], reads: bool| {
         json!({"name": name, "description": about, "inputSchema": {"type": "object", "properties": props, "required": need},
                "annotations": {"readOnlyHint": reads, "openWorldHint": true}})
     };
     json!([
-        tool("open", "Open a URL in a new page and return its snapshot.", json!({"url": {"type": "string"}, "max_chars": max}), &["url"], true),
-        tool("snapshot", "Show the page again in full, with numbered controls.", json!({"page": page, "max_chars": max}), &[], true),
-        tool("read", "Read the page's content without controls.", json!({"page": page, "format": {"type": "string", "enum": ["markdown", "text", "links", "data", "html"], "description": "data is what the page states for machines: products, articles, events, recipes and so on."}, "main": {"type": "boolean", "description": "Only the main content."}, "max_chars": max}), &[], true),
+        tool("open", "Open a URL, web page or PDF, in a new page and return its snapshot.", json!({"url": {"type": "string"}, "find": find, "max_chars": max}), &["url"], true),
+        tool("snapshot", "Show the page again in full, with numbered controls.", json!({"page": page, "find": find, "max_chars": max}), &[], true),
+        tool("read", "Read the page's content without controls.", json!({"page": page, "format": {"type": "string", "enum": ["markdown", "text", "links", "tables", "data", "html"], "description": "tables gives rows as JSON. data is what the page states for machines: products, articles, events, recipes and so on."}, "main": {"type": "boolean", "description": "Only the main content."}, "max_chars": max}), &[], true),
         tool("prove", "Check whether a quote is really on the page. Answers visible, hidden, altered (with the page's actual words) or absent. A caution says how a true quote could still mislead, for example because it is crossed out.", json!({"page": page, "quote": {"type": "string"}}), &["quote"], true),
         tool("screenshot", "Take a picture of the page, for what text cannot show: charts, layout, colours. Prefer snapshot or read for text.", json!({"page": page, "full": {"type": "boolean", "description": "The whole page instead of the first screenful."}, "labels": {"type": "boolean", "description": "Draw each control's snapshot number over it."}, "ref": {"type": "integer", "description": "Only this control."}, "selector": {"type": "string", "description": "Only the first element this CSS selector matches."}}), &[], true),
         tool("click", "Click a numbered control and report what changed. Clicking a frame loads it into the page.", json!({"page": page, "ref": r, "accept_dialogs": {"type": "boolean", "description": "Answer OK if the page asks for confirmation. Otherwise the answer is Cancel."}}), &["ref"], false),
         tool("fill", "Set a field's value. For a select, give an option; for a checkbox, true or false.", json!({"page": page, "ref": r, "value": {"type": "string"}}), &["ref", "value"], false),
         tool("press", "Press a key, such as Enter or Escape, in a control or in the focused one.", json!({"page": page, "key": {"type": "string"}, "ref": r}), &["key"], false),
+        tool("do", "Take several steps in one go, stopping at the first that fails, and report what changed. Steps name controls by label or number: \"fill Email = a@b.c\", \"click Sign in\", \"press Enter\", \"press Enter in Search\", \"wait Some text\", \"open URL\", \"back\". \"confirm Delete\" clicks and answers OK if asked.", json!({"page": page, "steps": {"type": "array", "items": {"type": "string"}}}), &["steps"], false),
         tool("wait", "Wait until a CSS selector matches or some text appears.", json!({"page": page, "selector": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}), &[], true),
         tool("back", "Go back one step in the page's history.", json!({"page": page}), &[], false),
         tool("eval", "Run JavaScript in the page and return the result.", json!({"page": page, "code": {"type": "string"}}), &["code"], false),
@@ -65,6 +67,13 @@ fn clip(s: String, args: &Value) -> String {
     cut
 }
 
+fn shown(t: &mut Tab, args: &Value) -> String {
+    match args["find"].as_str().filter(|q| !q.trim().is_empty()) {
+        Some(q) => clip(t.find(q), args),
+        None => clip(t.snapshot(), args),
+    }
+}
+
 impl Server {
     fn tab(&mut self, args: &Value) -> Result<&mut Tab, String> {
         let n = args["page"].as_u64().unwrap_or(self.latest);
@@ -78,7 +87,7 @@ impl Server {
             "open" => {
                 let mut t = Tab::new(self.net.clone(), self.storage.clone(), Limits { timeout: self.timeout, settle: self.settle });
                 t.open(text("url")?)?;
-                let s = clip(t.snapshot(), args);
+                let s = shown(&mut t, args);
                 let later = t.later();
                 self.latest += 1;
                 self.pages.insert(self.latest, t);
@@ -89,7 +98,7 @@ impl Server {
                 let more = later.map_or(String::new(), |ms| format!("a timer on this page is due in {:.0} s; use wait if something is missing\n", (ms / 1000.0).ceil()));
                 Ok(format!("page number: {}\n{more}{s}", self.latest))
             }
-            "snapshot" => Ok(clip(self.tab(args)?.snapshot(), args)),
+            "snapshot" => Ok(shown(self.tab(args)?, args)),
             "read" => {
                 let t = self.tab(args)?;
                 let main = args["main"].as_bool().unwrap_or(false);
@@ -98,6 +107,7 @@ impl Server {
                     "text" => t.read(Mode::Text, main)?,
                     "html" => t.html()?,
                     "data" => serde_json::to_string_pretty(&t.data()?).map_err(|e| e.to_string())?,
+                    "tables" => serde_json::to_string(&t.tables()?).map_err(|e| e.to_string())?,
                     "links" => t.links()?.iter().map(|l: &extract::Link| format!("{} -> {}\n", l.text, l.url)).collect(),
                     f => return Err(format!("unknown format {f}")),
                 };
@@ -116,6 +126,15 @@ impl Server {
                 r
             }
             "fill" => self.tab(args)?.fill(number("ref")?, text("value")?),
+            "do" => {
+                let steps: Vec<String> = args["steps"].as_array().ok_or("`steps` must be a list")?.iter().map(|s| s.as_str().map(String::from).ok_or("each step must be text")).collect::<Result<_, _>>()?;
+                let (report, error, now) = self.tab(args)?.steps(&steps);
+                let report: String = report.iter().map(|l| format!("{l}\n")).collect();
+                match error {
+                    None => Ok(format!("{report}{now}")),
+                    Some(e) => Err(format!("{report}{e}\n{now}")),
+                }
+            }
             "press" => self.tab(args)?.press(text("key")?, args["ref"].as_u64().map(|n| n as usize)),
             "wait" => {
                 let (sel, txt) = (args["selector"].as_str(), args["text"].as_str());
