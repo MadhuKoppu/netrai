@@ -9,7 +9,7 @@ use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use base64::{Engine, prelude::BASE64_STANDARD_NO_PAD};
 use blitz_dom::node::Attribute;
-use blitz_dom::{BaseDocument, DocumentConfig, DocumentMutator, NodeId, Point, QualName, UserAgentStylesheet, ns};
+use blitz_dom::{BaseDocument, CopyStyleGetters, DocumentConfig, DocumentMutator, NodeId, Point, QualName, UserAgentStylesheet, ns};
 use blitz_html::HtmlProvider;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request as Wanted};
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -341,6 +341,7 @@ impl Layout {
     pub fn look(&mut self, parts: &[Part]) -> Option<Look> {
         quietly(|| {
             let (marks, undo) = self.mark(parts);
+            let faded = self.fade();
             let mut left: Vec<NodeId> = marks.clone();
             let mut look = Look::default();
             self.search(&mut left);
@@ -364,6 +365,7 @@ impl Layout {
                 self.restore(undo);
             }
             look.unseen = marks.iter().zip(parts).filter(|(m, _)| left.contains(m)).map(|(_, p)| p.word).collect();
+            self.restore(faded);
             self.unmark(undo);
             look
         })
@@ -424,6 +426,15 @@ impl Layout {
         self.doc.resolve_at_frame_time();
     }
 
+    /// Lay out again with the window at a place. Layout pulls the window back to where it takes the
+    /// page to end, which leaves out what is positioned below that, so put it there once more.
+    /// Two drawings can only be compared if the window did not move between them.
+    fn settle(&mut self, to: Point<f64>) {
+        self.doc.set_viewport_scroll(to);
+        self.doc.resolve_at_frame_time();
+        self.doc.set_viewport_scroll(to);
+    }
+
     /// Strike from the list every mark that can be seen, going down the page a screen at a time.
     fn search(&mut self, left: &mut Vec<NodeId>) {
         self.doc.resolve_at_frame_time();
@@ -435,7 +446,7 @@ impl Layout {
             let Some((_, r)) = left.iter().filter(|n| !tried.contains(n)).find_map(|&n| Some((n, place(self, n)?))) else { break };
             let now = self.doc.viewport_scroll();
             let to = Point { x: (r.x + now.x + r.width - w).max(0.0), y: (r.y + now.y - h / 3.0).max(0.0) };
-            self.doc.set_viewport_scroll(to);
+            self.settle(to);
             let area = |r: &blitz_dom::BoundingRect| r.x < w && r.y < h && r.x + r.width > 0.0 && r.y + r.height > 0.0;
             let here: Vec<(NodeId, Rect)> = left.iter().filter(|n| !tried.contains(n)).filter_map(|&n| Some((n, place(self, n).filter(area)?))).map(|(n, r)| (n, Rect { x: r.x, y: r.y, width: r.width, height: r.height })).collect();
             // Nobody scrolls several screens sideways.
@@ -444,8 +455,8 @@ impl Layout {
                 continue;
             }
                     let shown = self.paint(self.window()).unwrap_or_default();
-            let undo = self.restyle(here.iter().map(|x| x.0), "color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;transition:none!important");
-            self.doc.resolve_at_frame_time();
+            let undo = self.restyle(here.iter().map(|x| x.0), "color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;transition:none!important");
+            self.settle(to);
             let blank = self.paint(self.window()).unwrap_or_default();
             self.restore(undo);
             self.doc.resolve_at_frame_time();
@@ -473,9 +484,61 @@ impl Layout {
         (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y * w + x) * 4)).filter(|&i| far(i)).nth(2).is_some()
     }
 
+    /// How much of an element its own style lets through, from 0 to 1.
+    fn opacity(&self, n: NodeId) -> f32 {
+        let Some(style) = self.doc.get_node(n).and_then(|x| x.primary_styles()) else { return 1.0 };
+        let effects = style.get_effects();
+        if effects.filter.0.is_empty() {
+            return effects.opacity;
+        }
+        let filter = self.doc.resolved_style_value(n, "filter");
+        let amounts = filter.split("opacity(").skip(1).filter_map(|f| f.split(')').next()?.trim().parse::<f32>().ok());
+        effects.opacity * amounts.product::<f32>()
+    }
+
+    /// The renderer draws the text of inline elements at full strength whatever their opacity,
+    /// so give what is in them fainter colours of its own. [`Layout::restore`] takes them away.
+    fn fade(&mut self) -> Vec<Restyled> {
+        let at = self.doc.viewport_scroll();
+        self.settle(at);
+        let mut faint = vec![];
+        let mut next: Vec<(NodeId, f32)> = self.doc.try_root_element().map(|r| (r.id, 1.0)).into_iter().collect();
+        while let Some((n, above)) = next.pop() {
+            let Some(node) = self.doc.get_node(n) else { continue };
+            let Some(e) = node.element_data() else { continue };
+            let display = node.primary_styles().map(|s| s.clone_display());
+            let replaced = matches!(&*e.name.local, "img" | "svg" | "input" | "textarea" | "select" | "button" | "video" | "canvas" | "iframe");
+            // One that holds a block is drawn as a box, which does get its opacity.
+            let blocks = node.is_or_contains_block();
+            let below = if display.is_some_and(|d| d.is_contents()) {
+                above
+            } else if display.is_some_and(|d| d.is_inline_flow()) && !replaced && !blocks {
+                let all = above * self.opacity(n);
+                if all < 1.0 {
+                    let mix = |p: &str| format!("{p}:color-mix(in srgb,{} {}%,transparent)!important;", self.doc.resolved_style_value(n, p), all * 100.0);
+                    faint.push((n, format!("{}{}{}{}text-shadow:none!important;transition:none!important", mix("color"), mix("-webkit-text-fill-color"), mix("background-color"), mix("text-decoration-color"))));
+                }
+                all
+            } else {
+                if above < 1.0 {
+                    let own = node.primary_styles().map_or(1.0, |s| s.get_effects().opacity);
+                    let keep = |p: &str| format!("{p}:{}!important;", self.doc.resolved_style_value(n, p));
+                    faint.push((n, format!("{}{}opacity:{}!important;transition:none!important", keep("color"), keep("-webkit-text-fill-color"), above * own)));
+                }
+                1.0
+            };
+            next.extend(node.children.iter().map(|&c| (c, below)));
+        }
+        let undo = faint.into_iter().flat_map(|(n, css)| self.restyle(std::iter::once(n), &css)).collect::<Vec<_>>();
+        if !undo.is_empty() {
+            self.settle(at);
+        }
+        undo
+    }
+
     /// Text cut out of a background picture is transparent, yet it shows.
     fn clipped(&self, n: NodeId) -> bool {
-        self.doc.resolved_style_value(n, "color").replace(' ', "") == "rgba(0,0,0,0)" && self.up(n).any(|a| ["background-clip", "-webkit-background-clip"].iter().any(|p| self.doc.resolved_style_value(a, p) == "text"))
+        self.up(n).map(|a| self.opacity(a)).product::<f32>() >= 0.1 && self.doc.resolved_style_value(n, "color").replace(' ', "") == "rgba(0,0,0,0)" && self.up(n).any(|a| ["background-clip", "-webkit-background-clip"].iter().any(|p| self.doc.resolved_style_value(a, p) == "text"))
     }
 
     fn up(&self, n: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -542,7 +605,14 @@ impl Layout {
         let s = self.view.scale as f64;
         let area = Rect { width: area.width.min(MAX_HEIGHT), height: area.height.min(MAX_HEIGHT / s), ..area };
         let (w, h) = ((area.width * s).round() as u32, (area.height * s).round() as u32);
-        let pixels = self.paint(area)?;
+        let faded = self.fade();
+        let pixels = self.paint(area);
+        if !faded.is_empty() {
+            let at = self.doc.viewport_scroll();
+            self.restore(faded);
+            self.settle(at);
+        }
+        let pixels = pixels?;
         let mut out = vec![];
         let mut e = png::Encoder::new(&mut out, w, h);
         e.set_color(png::ColorType::Rgba);

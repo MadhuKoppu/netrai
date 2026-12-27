@@ -89,6 +89,14 @@ On the live Python documentation the check called a plain menu link hidden. Repl
 
 "Accepted for opened batteries" is on the shop's page word for word. The page says "not accepted for opened batteries". A yes or no check calls that proven, so an answer of `visible` can now carry a caution. The first version warned about any "not" in the sentence and was wrong so often on real pages that nobody would have read it. It now looks only at the words right around the quote.
 
+## 15. Hold the camera still
+
+To see whether words show, the page is drawn twice, the second time with those words left transparent. If the two pictures match there, nobody can see them. Before the first drawing the window was moved so that the words were in view. On a page too short to scroll that far, the layout engine quietly moved it back, but only before the second drawing. The whole page had shifted by five pixels, the pictures differed, and transparent text was called visible.
+
+Letting the engine correct the window first looked like the fix and was not: it does not count text positioned below the rest of the page, so honest text down there became hidden. The window is now put back at the same spot before each drawing.
+
+*Lesson: when two pictures are compared, first make sure that only one thing changed between them.*
+
 ## Map of the code
 
 | File | Job |
