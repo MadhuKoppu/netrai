@@ -49,6 +49,14 @@ It opens real pages, runs their JavaScript, signs in, fills forms, clicks, follo
 
 ## Install
 
+**Try it in one line** if you have Node.js 18.17 or newer:
+
+```sh
+npx netrai fetch https://news.ycombinator.com
+```
+
+The first run downloads the program for your system from this project's releases.
+
 **Download** one file from [Releases](https://github.com/MadhuKoppu/netrai/releases/latest). On Linux or a Mac:
 
 ```sh
