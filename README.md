@@ -1,61 +1,49 @@
-<p align="center"><img src="assets/banner.svg" alt="Netrai. Your agent read the page. Now prove it." width="860"></p>
+<p align="center"><a href="https://madhukoppu.github.io/netrai/"><img src="docs/card.png" alt="Netrai, the browser for AI agents, about to add a backpack to the cart in a shop" width="860"></a></p>
 
 <p align="center">
   <a href="https://github.com/MadhuKoppu/netrai/actions/workflows/ci.yml"><img src="https://github.com/MadhuKoppu/netrai/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.npmjs.com/package/netrai"><img src="https://img.shields.io/npm/v/netrai?color=f5b83d" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-f5b83d" alt="Apache-2.0"></a>
 </p>
 
-**Agents misread the web, and then they sound sure about it.** A 38 becomes a 48. A "not" goes missing. A sentence that no person can see tells the model what to say.
+**Netrai opens real websites, tells your agent what is on the page, and lets it click, type and sign in.** It is one small open source program, with no Chrome inside.
 
-Netrai is a browser for AI agents that answers one question no other step in the chain asks: *is that really on the page?*
-
-<p align="center"><img src="assets/demo.svg" alt="Four quotes checked against a shop page: altered, hidden, absent and visible" width="760"></p>
-
-<p align="center"><sub>Real verdicts for <a href="examples/shop.html">examples/shop.html</a>, shortened to fit. The command takes a URL and prints JSON.</sub></p>
-
-| Verdict | What it means |
-| --- | --- |
-| `visible` | Word for word in text a person can see |
-| `hidden` | On the page, but no person can see it: white on white, covered up, shrunk, faded or moved off screen |
-| `altered` | Something close is there. You get the page's own words and what differs |
-| `absent` | Not on the page |
-
-**It looks, it does not guess.** Netrai draws the page twice, once with the quoted words and once without them. If the two pictures are the same, nobody can see those words, whatever trick hid them.
-
-**It also says when a true quote misleads.** `visible` can come with a `caution`: the price is crossed out, the sentence starts with "Returns are not", the words come from two separate boxes, or the text is cut off on screen.
-
-[Seventy-seven pages built to fool it](tests/traps.txt) run as a test on every change. Know a trick that gets past? [Send it](https://github.com/MadhuKoppu/netrai/issues/new/choose).
-
-Every check carries a receipt: URL, HTTP status, time and the SHA-256 of the document. Record a visit to a **tape** and the proof still works offline, after the page has changed or gone.
-
-## A whole browser around it
-
-It opens real pages, runs their JavaScript, signs in, fills forms, clicks, follows links, takes pictures and goes inside frames. There is no Chrome behind it.
-
-- **One file, quick to start.** The demo shop reads in 22 ms using 14 MB of memory. Starting headless Chrome to read the same page took 0.5 s. [How this was measured](RESULTS.md#speed-and-memory-next-to-chrome).
-- **Works with Playwright and Puppeteer.** Run `netrai serve` and connect the scripts you already have. Record a run once, then replay it offline with the same responses and random numbers.
-- **Teaches itself to your assistant.** `netrai skill` prints a guide that any AI assistant can load.
-- **Says when it did not get the page.** `ok`, `login_wall`, `bot_check`, `rate_limited`, `not_found`, `http_error`, `empty` or `timeout`. An error page is never passed off as content.
-- **Tells the agent what its click did.** Only the lines that changed, or `nothing on the page changed`.
-- **Skips the waiting.** When a page is only waiting on a timer, Netrai moves the page's clock forward. The demo shop holds its price back for 1.5 seconds, and is read in 22 ms anyway.
-- **Asks before agreeing.** An "Are you sure?" box gets Cancel unless the agent says otherwise.
-- **Warns about text aimed at the model**, such as invisible instructions.
-- **Reads the facts a page states for machines**: products, prices, articles, events, recipes (`--as data`).
-- **Keeps to public addresses.** Pages cannot reach localhost or your private network unless you pass `--allow-private`.
-
-<p align="center"><img src="assets/labels.png" alt="The demo shop drawn by Netrai, with each control numbered" width="760"></p>
-
-<p align="center"><sub><code>netrai shot URL --labels</code> draws the page and numbers each control with the number the agent uses to click it.</sub></p>
-
-## Install
-
-**Try it in one line** if you have Node.js 18.17 or newer:
+[Watch an agent place an order](https://madhukoppu.github.io/netrai/), or read a page now if you have Node.js 18.17 or newer:
 
 ```sh
 npx netrai fetch https://news.ycombinator.com
 ```
 
-The first run downloads the program for your system from this project's releases.
+## What your agent gets
+
+<p align="center"><img src="assets/labels.png" alt="The demo shop drawn by Netrai, with each control numbered" width="760"></p>
+
+- **A number on every control.** The agent reads clean text and answers with a number, such as `click 6`. It never digs through HTML. `netrai shot URL --labels` draws the same numbers on a picture of the page, like the one above.
+- **An answer after every action.** Only the lines that changed, or `nothing on the page changed`.
+- **A clear word when it did not get the page.** `ok`, `login_wall`, `bot_check`, `rate_limited`, `not_found`, `http_error`, `empty` or `timeout`. An error page is never passed off as content.
+- **A check before it quotes.** Netrai can tell the agent whether some words are on the page and whether a person can see them. [More about that below](#check-a-quote-before-repeating-it).
+- **A warning about text aimed at the model**, such as invisible instructions.
+- **Your own scripts.** Run `netrai serve` and connect the [Playwright or Puppeteer](#use-it-with-playwright-or-puppeteer) scripts you already have. Record a run once, then replay it offline with the same responses and random numbers.
+- **The facts a page states for machines**: products, prices, articles, events, recipes (`--as data`).
+- **No waiting for timers.** When a page is only waiting on a timer, Netrai moves the page's clock forward. The demo shop holds its price back for 1.5 seconds, and is read in 22 ms anyway.
+- **No accidental yes.** An "Are you sure?" box gets Cancel unless the agent says otherwise.
+- **Public addresses only.** Pages cannot reach localhost or your private network unless you pass `--allow-private`.
+
+## The same order, next to Chrome
+
+One backpack order on a practice shop, placed through MCP the way an AI assistant works. Middle of nine runs each on a Windows laptop, with version 0.2.1:
+
+| | Netrai | Chrome with Playwright MCP |
+| --- | --- | --- |
+| Memory | 15 MB | 257 MB |
+| Text the agent has to read | 2,784 tokens | 9,514 tokens |
+| Time | 1.1 s | 7.4 s |
+
+Playwright MCP waits at least half a second after each click unless told otherwise, and that is a large part of its time. With one plain Playwright script on both, the order took 1.5 s in Netrai and 2.4 s in Chrome, and on a faster computer Chrome was quicker. [How this was measured](RESULTS.md#one-order-next-to-chrome).
+
+## Install
+
+**With Node.js** 18.17 or newer there is nothing to install. Put `npx` in front of any `netrai` command below. The first run downloads the program for your system, about 33 MB, from this project's releases.
 
 **Download** one file from [Releases](https://github.com/MadhuKoppu/netrai/releases/latest). On Linux or a Mac:
 
@@ -94,8 +82,10 @@ Either way the assistant learns to read with Netrai, to prove a fact before stat
 **As tools.** Netrai speaks the Model Context Protocol on stdin and stdout. Most clients take a configuration like this:
 
 ```json
-{ "mcpServers": { "netrai": { "command": "netrai", "args": ["mcp"] } } }
+{ "mcpServers": { "netrai": { "command": "npx", "args": ["-y", "netrai", "mcp"] } } }
 ```
+
+If you downloaded the program, use `"command": "netrai", "args": ["mcp"]`. On Windows, some clients only start `npx` as `"command": "cmd", "args": ["/c", "npx", "-y", "netrai", "mcp"]`.
 
 The agent gets `open`, `snapshot`, `read`, `prove`, `screenshot`, `click`, `fill`, `press`, `wait`, `back`, `eval`, `network` and `close`. A session looks like this:
 
@@ -154,6 +144,29 @@ netrai job URL                        # a ready-made reader for one kind of page
 ```
 
 `--robots` obeys robots.txt and `--pace 2` leaves two seconds between loads from one host. Exit codes separate "read normally" (0) from failed (1), loaded but not readable (3), out of time (4) and quote not visible (5). `netrai --help` lists the rest.
+
+## Check a quote before repeating it
+
+Agents misread the web, and then they sound sure about it. A 38 becomes a 48. A "not" goes missing. A sentence that no person can see tells the model what to say. `netrai prove` answers one question: *is that really on the page?*
+
+<p align="center"><img src="assets/demo.svg" alt="Four quotes checked against a shop page: altered, hidden, absent and visible" width="760"></p>
+
+<p align="center"><sub>Real verdicts for <a href="examples/shop.html">examples/shop.html</a>, shortened to fit. The command takes a URL and prints JSON.</sub></p>
+
+| Verdict | What it means |
+| --- | --- |
+| `visible` | Word for word in text a person can see |
+| `hidden` | On the page, but no person can see it: white on white, covered up, shrunk, faded or moved off screen |
+| `altered` | Something close is there. You get the page's own words and what differs |
+| `absent` | Not on the page |
+
+**It looks, it does not guess.** Netrai draws the page twice, once with the quoted words and once without them. If the two pictures are the same, nobody can see those words, whatever trick hid them.
+
+**It also says when a true quote misleads.** `visible` can come with a `caution`: the price is crossed out, the sentence starts with "Returns are not", the words come from two separate boxes, or the text is cut off on screen.
+
+[Eighty-eight pages built to fool it](tests/traps.txt) run as a test on every change. Know a trick that gets past? [Send it](https://github.com/MadhuKoppu/netrai/issues/new/choose).
+
+Every check carries a receipt: URL, HTTP status, time and the SHA-256 of the document. Record a visit to a **tape** and the proof still works offline, after the page has changed or gone.
 
 ## Limits
 

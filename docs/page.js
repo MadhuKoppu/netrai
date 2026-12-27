@@ -61,7 +61,7 @@ $('#cmp').append(...[
 // Setup.
 {
   const code = {
-    mcp: ['{\n  "mcpServers": {\n    "netrai": { "command": "npx", "args": ["-y", "netrai", "mcp"] }\n  }\n}', 'Paste this into your assistant\'s MCP settings. It gets tools to open pages, read, click, type, take pictures and check quotes.'],
+    mcp: ['{\n  "mcpServers": {\n    "netrai": { "command": "npx", "args": ["-y", "netrai", "mcp"] }\n  }\n}', 'Paste this into your assistant\'s MCP settings. It gets tools to open pages, read, click, type, take pictures and check quotes. On Windows, some assistants need "cmd" as the command and "/c", "npx" at the start of args.'],
     pw: ["// In one terminal: npx netrai serve\nimport { chromium } from 'playwright-core';\n\nconst browser = await chromium.connectOverCDP('http://127.0.0.1:9222');\nconst page = await browser.newPage();\nawait page.goto('https://news.ycombinator.com');", 'Change the line that starts Chrome and keep the rest of your script. Puppeteer connects the same way.'],
     sh: ['# Read a page as clean text\nnpx netrai fetch https://news.ycombinator.com\n\n# Take a picture with every control numbered\nnpx netrai shot https://news.ycombinator.com --labels -o page.png\n\n# Check a quote\nnpx netrai prove https://news.ycombinator.com "Hacker News"', 'The npx command needs Node 18.17 or newer. You can also download one file and run it without Node.'],
   };
