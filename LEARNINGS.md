@@ -97,6 +97,22 @@ Letting the engine correct the window first looked like the fix and was not: it 
 
 *Lesson: when two pictures are compared, first make sure that only one thing changed between them.*
 
+## 16. A PDF is a list of places
+
+A PDF does not hold sentences. It says "put this letter here", thousands of times, in an order that only usually matches reading. Words, lines, paragraphs and tables all have to be worked out from the distances between letters.
+
+The same facts settle what a reader can see. Each letter comes with its place, size and colour, and so does every shape painted before and after it. White letters on white paper, letters under a white box and letters off the edge are found without drawing anything. Scans were the exception: their text is invisible on purpose, laid over a picture of the page. It is kept, with a caution, because it is a machine's guess at the picture.
+
+One old habit nearly slipped through. A raised figure read as plain text turns 10 to the 20th into 1020. Raised digits after a digit are now written with ^, on web pages too.
+
+*Lesson: when a format throws away the meaning, keep hold of the doubt as well as the guess.*
+
+## 17. Names for people, numbers for certainty
+
+An agent that already knows the steps should not need a round trip for each. `do` takes them together and finds controls by the labels people see. The danger is two buttons called Delete. It never picks one: it stops, lists both with their numbers, and says which steps it did not take. If any step is mistyped, it takes none.
+
+*Lesson: a shortcut is safe only if it refuses to guess.*
+
 ## Map of the code
 
 | File | Job |
@@ -108,6 +124,8 @@ Letting the engine correct the window first looked like the fix and was not: it 
 | `extract.rs` | Markdown, text and snapshots |
 | `page.rs` | A tab: loading, acting, outcomes and diffs |
 | `passage.rs`, `proof.rs` | The page as a run of words, and checking quotes against it |
+| `pdf.rs` | Turning a PDF into a page, and finding what it hides |
+| `steps.rs` | Several actions given at once, in words |
 | `session.rs` | Staying signed in between runs |
 | `job.rs` | Job postings, an example of a reader for one kind of page |
 | `layout.rs` | Layout, pictures, positions, and whether words can be seen, through Blitz |

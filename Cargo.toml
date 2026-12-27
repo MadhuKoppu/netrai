@@ -1,6 +1,6 @@
 [package]
 name = "netrai"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "The browser for AI agents. Opens real websites and lets an agent read, click, type and sign in."
 license = "Apache-2.0"
@@ -25,6 +25,7 @@ encoding_rs = "0.8.44"
 # Finds the fontconfig library when a page is first drawn, so building and reading do not need it.
 fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 getrandom = "0.4.4"
+hayro-interpret = "0.10"
 html5ever = "0.40.1"
 httpdate = "1.0.4"
 png = "0.18"

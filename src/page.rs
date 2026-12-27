@@ -1,6 +1,6 @@
 //! A browsing session: navigation, actions, and what became of each page.
 
-use crate::extract::{self, Mode, Refs};
+use crate::extract::{self, Control, Mode, Refs};
 use crate::layout::{Rect, View};
 use crate::js::{Exchange, Limits, Nav, Storage, World};
 use crate::net::{Initiator, Net, Request, Response};
@@ -80,6 +80,17 @@ pub struct Tab {
     status: u16,
     settled: bool,
     receipt: Option<Receipt>,
+    /// For a PDF, how reading it went.
+    pdf: Option<Notes>,
+    /// How many documents this tab has loaded.
+    loads: usize,
+}
+
+#[derive(Debug, Default)]
+struct Notes {
+    warnings: Vec<String>,
+    scans: Vec<usize>,
+    guessed: Vec<usize>,
 }
 
 /// Identifies exactly which bytes a page was read from.
@@ -97,7 +108,7 @@ impl Tab {
     pub fn new(net: Arc<Net>, storage: Storage, limits: Limits) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Tab { net, storage, id, frames: vec![], framed: false, limits, view: View::default(), geometry: false, hook: None, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None }
+        Tab { net, storage, id, frames: vec![], framed: false, limits, view: View::default(), geometry: false, hook: None, world: None, refs: Refs::default(), last: String::new(), status: 0, settled: true, receipt: None, pdf: None, loads: 0 }
     }
 
     pub fn world(&self) -> Result<&World, String> {
@@ -124,7 +135,7 @@ impl Tab {
             let who = Initiator { page: from.clone(), navigation: !self.framed, omit_cookies: false };
             let method = nav.request.method.clone();
             let r = self.net.navigate(nav.request, &who, self.limits.timeout)?;
-            let html = document(&r)?;
+            let (html, notes) = document(&r, self.limits.timeout)?;
             let url = Url::parse(&r.url).map_err(|e| e.to_string())?;
             if nav.replace && !entries.is_empty() {
                 entries[index] = r.url.clone();
@@ -137,6 +148,8 @@ impl Tab {
             let sha256 = Sha256::digest(&r.body).iter().map(|b| format!("{b:02x}")).collect();
             self.receipt = Some(Receipt { url: r.url.clone(), status: r.status, visited_ms: self.net.epoch_ms, sha256 });
             self.reset();
+            self.loads += 1;
+            self.pdf = notes;
             // Drop the old page first, so two never hold memory at once.
             self.world = None;
             let w = World::new(&html, url.clone(), from.take().unwrap_or_default(), self.net.clone(), self.storage.clone(), self.id, entries, index, now, self.view, self.geometry)?;
@@ -226,6 +239,7 @@ impl Tab {
         self.refs = Refs::from(self.refs.base);
         self.last.clear();
         self.frames.clear();
+        self.pdf = None;
     }
 
     /// Load the page inside an `<iframe>`; from then on it is part of this one.
@@ -434,6 +448,28 @@ impl Tab {
         Ok(out + if changes.len() > after.len() { &after } else { &changes })
     }
 
+    /// Take several steps, given in words, and describe what they changed together.
+    pub fn steps(&mut self, steps: &[String]) -> (Vec<String>, Option<String>, String) {
+        self.snapshot();
+        let (before, loads) = (self.last.clone(), self.loads);
+        let done = crate::steps::run(self, steps);
+        let after = self.snapshot();
+        let changes = diff(&before, &self.last);
+        let now = if self.loads != loads || changes.len() > after.len() { after } else if changes.is_empty() { "nothing on the page changed\n".into() } else { changes };
+        (done.report, done.error, now)
+    }
+
+    /// The controls on the page as it is now, those of opened frames included.
+    pub fn controls(&mut self) -> Vec<Control> {
+        self.snapshot();
+        self.shown()
+    }
+
+    fn shown(&self) -> Vec<Control> {
+        let inner = self.frames.iter().flat_map(|f| f.2.shown());
+        self.refs.shown.iter().cloned().chain(inner).collect()
+    }
+
     pub fn snapshot(&mut self) -> String {
         self.embed(Mode::Snapshot);
         let Some(w) = &self.world else { return String::new() };
@@ -452,6 +488,13 @@ impl Tab {
             head += &format!("warning: {w}\n");
         }
         format!("{head}\n{body}")
+    }
+
+    /// The snapshot cut down to the lines that have some words, under the page's title and address.
+    pub fn find(&mut self, words: &str) -> String {
+        let all = self.snapshot();
+        let head = all.split_once("\n\n").map_or("", |x| x.0);
+        format!("{head}\n\n{}", extract::find(&self.last, words))
     }
 
     pub fn read(&mut self, mode: Mode, main: bool) -> Result<String, String> {
@@ -498,11 +541,23 @@ impl Tab {
             let mut h = self.world()?.host.borrow_mut();
             h.fresh();
             // Without fonts nothing would show, and everything would seem hidden.
-            let mut l = if crate::layout::check_fonts().is_ok() && h.layout().is_some() { h.lend() } else { None };
+            // A PDF was judged as it was read; what stands in for it here looks nothing like it.
+            let mut l = if self.pdf.is_none() && crate::layout::check_fonts().is_ok() && h.layout().is_some() { h.lend() } else { None };
             let p = proof::check(&h.dom, l.as_mut(), quote);
             h.take_back(l);
             p
         };
+        if let Some(notes) = &self.pdf {
+            let mut own = own;
+            let page = own.section.as_ref().and_then(|s| s.strip_prefix("Page ")?.parse().ok());
+            if page.is_some_and(|n| notes.scans.contains(&n)) {
+                own.caution.push("this page is a scan, and these words are a machine's reading of it: look at the page itself before relying on them".into());
+            }
+            if page.is_some_and(|n| notes.guessed.contains(&n)) {
+                own.caution.push("the file does not name all letters on this page, so some were worked out and may be wrong".into());
+            }
+            return Ok(own);
+        }
         if own.verdict == Verdict::Visible {
             return Ok(own);
         }
@@ -530,6 +585,9 @@ impl Tab {
 
     /// A PNG of the window, the whole page or one element.
     pub fn picture(&mut self, what: &Picture) -> Result<Vec<u8>, String> {
+        if self.pdf.is_some() {
+            return Err("pictures of PDFs are not supported; read the text instead".into());
+        }
         crate::layout::check_fonts()?;
         let element = match (&what.selector, what.control) {
             (Some(s), _) => {
@@ -574,7 +632,9 @@ impl Tab {
     }
 
     pub fn warnings(&self) -> Vec<String> {
-        self.world.as_ref().map(|w| extract::warnings(&w.host.borrow().dom)).unwrap_or_default()
+        let mut out = self.world.as_ref().map(|w| extract::warnings(&w.host.borrow().dom)).unwrap_or_default();
+        out.extend(self.pdf.iter().flat_map(|p| p.warnings.clone()));
+        out
     }
 
     pub fn exchanges(&self) -> Vec<Exchange> {
@@ -599,6 +659,10 @@ impl Tab {
 
     pub fn data(&self) -> Result<serde_json::Value, String> {
         Ok(extract::data(&self.world()?.host.borrow().dom))
+    }
+
+    pub fn tables(&self) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!(extract::tables(&self.world()?.host.borrow().dom)))
     }
 
     pub fn links(&self) -> Result<Vec<extract::Link>, String> {
@@ -691,13 +755,18 @@ fn diff(a: &str, b: &str) -> String {
     lines.collect()
 }
 
-fn document(r: &Response) -> Result<String, String> {
+fn document(r: &Response, limit: Duration) -> Result<(String, Option<Notes>), String> {
     let kind = r.header("content-type").unwrap_or("text/html").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     match kind.as_str() {
-        "text/html" | "application/xhtml+xml" | "" => Ok(r.text()),
+        // Servers often do not say that a file is a PDF.
+        k if k == "application/pdf" || (!k.starts_with("text/") && r.body.starts_with(b"%PDF-")) => {
+            let p = crate::pdf::read(&r.body, &r.url, limit)?;
+            Ok((p.html, Some(Notes { warnings: p.notes, scans: p.scans, guessed: p.guessed })))
+        }
+        "text/html" | "application/xhtml+xml" | "" => Ok((r.text(), None)),
         k if k.starts_with("text/") || k.ends_with("json") || k.ends_with("xml") || k.ends_with("javascript") => {
             let esc = r.text().replace('&', "&amp;").replace('<', "&lt;");
-            Ok(format!("<!doctype html><body><pre>\n{esc}</pre>"))
+            Ok((format!("<!doctype html><body><pre>\n{esc}</pre>"), None))
         }
         k => Err(format!("{} is {k}, not a page ({} bytes)", r.url, r.body.len())),
     }

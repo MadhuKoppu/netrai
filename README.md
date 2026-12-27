@@ -19,6 +19,9 @@ npx netrai fetch https://news.ycombinator.com
 <p align="center"><img src="assets/labels.png" alt="The demo shop drawn by Netrai, with each control numbered" width="760"></p>
 
 - **A number on every control.** The agent reads clean text and answers with a number, such as `click 6`. It never digs through HTML. `netrai shot URL --labels` draws the same numbers on a picture of the page, like the one above.
+- **Several steps in one go.** `netrai do URL "fill Email = ann@example.com" "click Sign in"` goes by the labels a person sees. If two controls fit a name it asks which one, and it stops at the first step that fails.
+- **PDFs as pages.** Text in reading order, tables as tables, page numbers to cite, and the same check for words no person can see.
+- **Only the part it needs.** `--find "refund days"` shows the lines with those words and the heading above them, and `--as tables` gives rows as JSON.
 - **An answer after every action.** Only the lines that changed, or `nothing on the page changed`.
 - **A clear word when it did not get the page.** `ok`, `login_wall`, `bot_check`, `rate_limited`, `not_found`, `http_error`, `empty` or `timeout`. An error page is never passed off as content.
 - **A check before it quotes.** Netrai can tell the agent whether some words are on the page and whether a person can see them. [More about that below](#check-a-quote-before-repeating-it).
@@ -43,7 +46,7 @@ Playwright MCP waits at least half a second after each click unless told otherwi
 
 ## Install
 
-**With Node.js** 18.17 or newer there is nothing to install. Put `npx` in front of any `netrai` command below. The first run downloads the program for your system, about 33 MB, from this project's releases.
+**With Node.js** 18.17 or newer there is nothing to install. Put `npx` in front of any `netrai` command below. The first run downloads the program for your system, about 38 MB, from this project's releases.
 
 **Download** one file from [Releases](https://github.com/MadhuKoppu/netrai/releases/latest). On Linux or a Mac:
 
@@ -87,7 +90,7 @@ Either way the assistant learns to read with Netrai, to prove a fact before stat
 
 If you downloaded the program, use `"command": "netrai", "args": ["mcp"]`. On Windows, some clients only start `npx` as `"command": "cmd", "args": ["/c", "npx", "-y", "netrai", "mcp"]`.
 
-The agent gets `open`, `snapshot`, `read`, `prove`, `screenshot`, `click`, `fill`, `press`, `wait`, `back`, `eval`, `network` and `close`. A session looks like this:
+The agent gets `open`, `snapshot`, `read`, `prove`, `screenshot`, `click`, `fill`, `press`, `do`, `wait`, `back`, `eval`, `network` and `close`. A session looks like this:
 
 ```text
 > open https://example.com/todos
@@ -132,7 +135,9 @@ With Puppeteer: `puppeteer.connect({ browserURL: 'http://127.0.0.1:9222' })`.
 
 ```sh
 netrai fetch URL                      # Markdown
-netrai fetch URL --as snapshot        # numbered controls; also text, links, data, html
+netrai fetch URL --as snapshot        # numbered controls; also text, links, tables, data, html
+netrai fetch URL --find "some words"  # only the parts with these words; works well on long PDFs
+netrai do URL "fill Name = Ann" "click Send"   # steps by label; `netrai do --help` lists them
 netrai fetch URL --json --network     # outcome, receipt, warnings and the page's own requests
 netrai fetch URL --eval 'document.title'
 netrai fetch URL --frames             # embedded pages too
@@ -177,7 +182,8 @@ Netrai has its own DOM and CSS selector engine on top of the QuickJS JavaScript 
 - The warning about hidden instructions goes by the page's styles and does not draw, so it misses some of the tricks that `prove` catches.
 - A receipt records what this copy of Netrai received. It is not signed, so it helps you check your own agent and does not settle a dispute with someone else.
 - Pictures are close to Chrome's, not identical. Video, canvas and WebGL are not drawn, and pictures are PNG only.
-- No PDFs or WebSockets. An embedded frame cannot exchange messages with the page around it, which many payment forms need.
+- In a PDF, `prove` goes by the place and colour of each letter and what is painted over it, and says `"drawn": false`. Scanned pages without a text layer are reported, not read. Tables are worked out from the spacing, so check a figure's column when it matters. There are no pictures of PDFs, and passwords are not supported.
+- No WebSockets. An embedded frame cannot exchange messages with the page around it, which many payment forms need.
 - With Playwright and Puppeteer: requests cannot be intercepted, so `page.route()` sees nothing. Frames inside a page are not reported, and time zone, locale and user agent settings have no effect.
 - No disguise. Netrai names itself in its user agent and reports a bot check instead of evading it, so some large shops and media sites will turn it away.
 - Session files hold your sign-ins, and tapes hold full responses. Both are readable only by you on macOS and Linux. Keep them as safe as a password.

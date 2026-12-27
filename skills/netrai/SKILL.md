@@ -18,6 +18,9 @@ If you already have tools named `open`, `snapshot`, `click` and `prove` from a s
 | Read a page | `netrai fetch URL --main` |
 | Read all of it, menus included | `netrai fetch URL` |
 | Prices, products, events, articles as JSON | `netrai fetch URL --as data` |
+| Find one thing on a long page or PDF | `netrai fetch URL --find "some words"` |
+| Tables as rows of JSON | `netrai fetch URL --as tables` |
+| Fill in, click and sign in | `netrai do URL "fill Email = ann@example.com" "click Sign in"` |
 | The links on a page | `netrai fetch URL --as links` |
 | Know if the page really loaded | `netrai fetch URL --json` and read `outcome` |
 | See the API calls behind a page | `netrai fetch URL --network` |
@@ -34,7 +37,9 @@ Prefer text to pictures. A screenshot costs more and says less, unless the answe
 
 A snapshot numbers every control: `[3 button "Add"]`. With the `netrai` tools, call `open`, then `fill` and `click` with those numbers. Each action answers with only the lines that changed. Read them before the next step: `nothing on the page changed` means the action did not work.
 
-Without the tools, write a short Playwright or Puppeteer script. Start `netrai serve` and connect to it:
+When you already know the steps, `do` takes them all at once and names controls by their label: `fill Email = ann@example.com`, `click Sign in`, `press Enter in Search`, `wait Welcome`, `back`. It stops at the first step that fails and says which ones it did not take. `confirm Delete` clicks and answers OK, so use it only once the user has agreed. On the command line, `netrai do URL -` reads the steps from a pipe, which is the way to give a password.
+
+For anything longer without the tools, write a short Playwright or Puppeteer script. Start `netrai serve` and connect to it:
 
 ```js
 import { chromium } from 'playwright-core';
@@ -55,6 +60,7 @@ const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 
 - Missing content: try `--wait-for "CSS selector"`, or a longer `--settle 8`.
 - Content inside an embedded frame: add `--frames`.
+- A PDF: it opens like a page, with a heading for each page number. A warning about scanned pages means that the text is a machine's reading of a picture.
 - Data that never shows: `--network` often reveals a JSON address that you can fetch directly.
 - Pages on this computer or a private network: add `--allow-private`, only for addresses the user gave you.
 

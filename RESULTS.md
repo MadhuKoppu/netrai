@@ -6,7 +6,7 @@ Checked on 25 December 2026 on Linux x64: the quote checks, hostile pages and sp
 
 Yes, and version 0.1.0 often was. We wrote 56 pages meant to trick it, and it got 20 right. White text on white passed as visible, crossed-out prices passed without a word, "(1,200)" matched "1,200", and part of a Chinese sentence was called absent.
 
-Version 0.2.1 got all 56 right, and 21 more. It still called transparent text visible on some short pages, and always did when a low opacity sat on a word inside a line rather than on a whole block. Both are fixed after 0.2.1, with 11 more pages, so 88 in all are now judged correctly. They were used to build it, so this shows that known tricks are covered and says little about unknown ones. All of them are in [tests/traps.txt](tests/traps.txt).
+Version 0.2.1 got all 56 right, and 21 more. It still called transparent text visible on some short pages, and always did when a low opacity sat on a word inside a line rather than on a whole block. Both are fixed in 0.3.0, with 11 more pages, so 88 in all are now judged correctly. They were used to build it, so this shows that known tricks are covered and says little about unknown ones. All of them are in [tests/traps.txt](tests/traps.txt).
 
 The other mistake would be to call honest text hidden. To check that, 6 to 14 passages that Chrome was showing on each of 18 public pages (252 in all, from Wikipedia, MDN, GOV.UK, IKEA, crates.io and others) were given to `prove`:
 
@@ -24,6 +24,22 @@ Five more pages were left out because one of the two browsers was turned away.
 About 60 pages that try to crash, hang or fill up a browser: endless scripts and downloads, a small file that unpacks to 1.5 GB, 200,000 nested tags, huge pictures, frames inside themselves. None crashed Netrai or got past its limits on time. Version 0.1.0 hung on deeply nested tags until its time limit; 0.2.0 reads the first few thousand levels and says that it stopped. About 10,000 randomly damaged pages caused no crash and no hang.
 
 A 20 MB page of plain text takes up to 2.7 GB of memory to prove or draw.
+
+## Reading PDFs
+
+Version 0.3.0, on 27 December 2026. The text of 15 PDFs was compared, word by word and without regard to order, with what `pdftotext` finds: ten arXiv papers from 1999 to 2024, four web pages printed by Chrome, and one page from LibreOffice.
+
+| | Words also found by Netrai |
+| --- | --- |
+| Web pages printed by Chrome | 99.1% to 99.9% |
+| arXiv papers | 92.8% to 99.8% |
+
+- The LibreOffice page is short. The only differences were a line in white on white, which Netrai rightly left out, and a raised figure, which it marks with ^.
+- None of their readable text was called hidden. Five labels that one paper crops out of sight were, rightly.
+- A 100-page paper of 5 MB is read in about 0.2 seconds, from a local server.
+- 240 randomly damaged PDFs caused no crash and no hang.
+- Formulas come out as loose symbols. Old TeX files draw letters without naming them. Netrai works most of them out from their numbers, shows the rest as �, and warns about both.
+- A narrow table can lose a row to the text below it.
 
 ## Reading public pages
 
@@ -94,7 +110,7 @@ Small apps built with React 19, Vue 3, Svelte 5 and jQuery load, re-render, and 
 
 ## Playwright and Puppeteer
 
-The real `playwright-core` 1.66.1 and `puppeteer-core` 26.3.0, connected to `netrai serve`, pass all 37 checks in [tests/clients](tests/clients). They cover navigation, locators, forms, keyboard and mouse, dialogs, pop-ups, uploads, cookies, contexts, network events, screenshots, and replaying a recorded run. Not supported: intercepting requests, frames inside a page, PDFs.
+The real `playwright-core` 1.66.1 and `puppeteer-core` 26.3.0, connected to `netrai serve`, pass all 38 checks in [tests/clients](tests/clients). They cover navigation, locators, forms, keyboard and mouse, dialogs, pop-ups, uploads, cookies, contexts, network events, screenshots, and replaying a recorded run. Not supported: intercepting requests, frames inside a page.
 
 ## Pictures
 

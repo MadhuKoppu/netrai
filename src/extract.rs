@@ -21,6 +21,17 @@ pub struct Refs {
     pub base: usize,
     by_node: HashMap<Id, usize>,
     nodes: Vec<Id>,
+    /// What the latest snapshot showed.
+    pub shown: Vec<Control>,
+}
+
+/// A control as a snapshot describes it.
+#[derive(Debug, Clone)]
+pub struct Control {
+    pub number: usize,
+    pub kind: String,
+    pub name: String,
+    pub href: Option<String>,
 }
 
 impl Refs {
@@ -68,6 +79,8 @@ struct Render<'a> {
     prefix: Vec<(String, String, bool)>,
     gap: bool,
     hosts: Vec<Id>,
+    /// Mark raised digits that follow a digit.
+    carets: bool,
 }
 
 pub fn squash(s: &str) -> String {
@@ -259,6 +272,11 @@ impl Render<'_> {
                     Mode::Text => {}
                 }
             }
+            // 10 to the 20th must not read as 1020, nor a year with a footnote as a longer number.
+            "sup" if self.carets && self.line.ends_with(|c: char| c.is_ascii_digit()) && d.text(id).trim_start().starts_with(|c: char| c.is_ascii_digit()) => {
+                let t = self.inline(id);
+                self.put(&format!("^{t}{}", if d.text(id).ends_with(char::is_whitespace) { " " } else { "" }));
+            }
             // Styling usually sets these apart, so keep their text from running together.
             "button" => {
                 self.put(" ");
@@ -431,6 +449,9 @@ impl Render<'_> {
             return true;
         }
         let n = self.refs.as_mut().map(|r| r.number(id)).unwrap_or(0);
+        if let Some(r) = self.refs.as_mut() {
+            r.shown.push(Control { number: n, kind: kind.into(), name: name.clone(), href: d.attr(id, "href").map(String::from) });
+        }
         let mut s = format!("[{n} {kind}");
         if name.is_empty() {
             if let Some(h) = d.attr(id, "href").or_else(|| d.attr(id, "src").filter(|_| kind == "frame")) {
@@ -487,9 +508,12 @@ impl Render<'_> {
     }
 }
 
-pub fn render(d: &Dom, root: Id, mode: Mode, base: Option<&Url>, refs: Option<&mut Refs>) -> String {
+pub fn render(d: &Dom, root: Id, mode: Mode, base: Option<&Url>, mut refs: Option<&mut Refs>) -> String {
     let vis = Visibility::new(d);
-    let mut r = Render { d, vis: &vis, base, mode, refs, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![] };
+    if let Some(r) = refs.as_deref_mut() {
+        r.shown.clear();
+    }
+    let mut r = Render { d, vis: &vis, base, mode, refs, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![], carets: true };
     r.walk(root);
     r.flush();
     r.out
@@ -497,10 +521,168 @@ pub fn render(d: &Dom, root: Id, mode: Mode, base: Option<&Url>, refs: Option<&m
 
 pub fn inner_text(d: &Dom, id: Id) -> String {
     let vis = Visibility::markup_only(d, id);
-    let mut r = Render { d, vis: &vis, base: None, mode: Mode::Text, refs: None, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![] };
+    let mut r = Render { d, vis: &vis, base: None, mode: Mode::Text, refs: None, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![], carets: false };
     r.walk_kids(id);
     r.flush();
     r.out.trim_end().to_string()
+}
+
+/// A table's cells as text. A cell that spans several places is repeated in each.
+#[derive(Debug, serde::Serialize)]
+pub struct Table {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// Nearest heading above it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// Missing if the page does not say which cells are headings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+pub fn tables(d: &Dom) -> Vec<Table> {
+    let vis = Visibility::new(d);
+    let mut r = Render { d, vis: &vis, base: None, mode: Mode::Text, refs: None, out: String::new(), line: String::new(), prefix: vec![], gap: false, hosts: vec![], carets: true };
+    let (mut out, mut section) = (vec![], None);
+    let shown = |mut id: Id| loop {
+        if vis.hidden(id) {
+            return false;
+        }
+        match d.node(id).parent {
+            Some(p) => id = p,
+            None => return true,
+        }
+    };
+    for id in d.descendants(DOC) {
+        match d.tag(id) {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" if shown(id) => section = Some(r.plain(id)).filter(|s| !s.is_empty()),
+            "table" if shown(id) && r.is_data_table(id) => {
+                let caption = d.node(id).children.iter().copied().find(|&c| d.tag(c) == "caption").map(|c| r.plain(c)).filter(|s| !s.is_empty());
+                let (mut columns, rows) = grid(&mut r, id);
+                if columns.iter().all(String::is_empty) {
+                    columns.clear();
+                }
+                if !rows.is_empty() {
+                    out.push(Table { caption, section: section.clone(), columns, rows });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// More columns than this is a mistake in the page.
+const MAX_COLUMNS: usize = 1000;
+
+fn grid(r: &mut Render, table: Id) -> (Vec<String>, Vec<Vec<String>>) {
+    let d = r.d;
+    let (mut columns, mut rows): (Vec<String>, Vec<Vec<String>>) = (vec![], vec![]);
+    // Cells reaching down from rows above: their column, rows left and text.
+    let mut down: HashMap<usize, (usize, String)> = HashMap::new();
+    for row in r.rows(table) {
+        let headings = !row.is_empty() && row.iter().all(|&c| d.tag(c) == "th");
+        let mut cells: Vec<String> = vec![];
+        let mut own = row.into_iter();
+        loop {
+            if let Some((left, text)) = down.remove(&cells.len()) {
+                if left > 1 {
+                    down.insert(cells.len(), (left - 1, text.clone()));
+                }
+                cells.push(text);
+                continue;
+            }
+            let Some(c) = own.next() else {
+                match down.keys().min() {
+                    Some(&next) if next > cells.len() => cells.resize(next, String::new()),
+                    _ => break,
+                }
+                continue;
+            };
+            let span = |k: &str| d.attr(c, k).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, MAX_COLUMNS);
+            let text = r.plain(c);
+            for _ in 0..span("colspan") {
+                if span("rowspan") > 1 {
+                    down.insert(cells.len(), (span("rowspan") - 1, text.clone()));
+                }
+                cells.push(text.clone());
+            }
+            if cells.len() > MAX_COLUMNS {
+                break;
+            }
+        }
+        if cells.iter().all(String::is_empty) {
+            continue;
+        }
+        if headings && rows.is_empty() {
+            // Headings on several levels read as "2025 / Sales".
+            columns.resize(columns.len().max(cells.len()), String::new());
+            for (c, new) in columns.iter_mut().zip(cells) {
+                *c = if c.is_empty() || *c == new { new } else if new.is_empty() { c.clone() } else { format!("{c} / {new}") };
+            }
+        } else {
+            rows.push(cells);
+        }
+    }
+    (columns, rows)
+}
+
+const MAX_FINDS: usize = 20;
+
+/// The lines of a rendered page that have the words of `query`, each with its heading and neighbours.
+pub fn find(page: &str, query: &str) -> String {
+    let wanted: Vec<String> = query.split_whitespace().map(|w| crate::passage::fold(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
+    let lines: Vec<&str> = page.lines().filter(|l| !l.trim().is_empty()).collect();
+    let folded: Vec<String> = lines.iter().map(|l| l.split_whitespace().map(|w| crate::passage::fold(w).to_lowercase()).collect::<Vec<_>>().join(" ")).collect();
+    let score = |i: usize| wanted.iter().filter(|w| folded[i].contains(w.as_str())).count();
+    let best = (0..lines.len()).map(score).max().unwrap_or(0);
+    if best == 0 || best * 2 < wanted.len() {
+        return format!("nothing on this page matches \"{query}\"\n");
+    }
+    let hits: Vec<usize> = (0..lines.len()).filter(|&i| score(i) == best).collect();
+    let mut out = String::new();
+    if best < wanted.len() {
+        out += &format!("no line has all of these words; the closest have {best} of {}\n", wanted.len());
+    }
+    let heading = |i: usize| (0..=i).rev().find(|&i| lines[i].starts_with('#'));
+    let mut printed: HashSet<usize> = HashSet::new();
+    let mut last = None;
+    for &h in hits.iter().take(MAX_FINDS) {
+        let around = h.saturating_sub(1)..=(h + 1).min(lines.len() - 1);
+        for i in heading(h).into_iter().chain(around) {
+            if printed.contains(&i) || (i != h && lines[i].starts_with('#') && heading(h) != Some(i)) {
+                continue;
+            }
+            printed.insert(i);
+            if last.is_some_and(|l| i > l + 1) {
+                out += "…\n";
+            }
+            last = Some(i);
+            out += &if i == h { excerpt(lines[i], &wanted) } else { clip(lines[i], 160) };
+            out.push('\n');
+        }
+    }
+    if hits.len() > MAX_FINDS {
+        out += &format!("… {} more lines match\n", hits.len() - MAX_FINDS);
+    }
+    out
+}
+
+/// A long line cut down to the part around the first word found.
+fn excerpt(line: &str, wanted: &[String]) -> String {
+    let words: Vec<&str> = line.split(' ').collect();
+    if words.len() <= 80 {
+        return line.into();
+    }
+    let has = |w: &&str| wanted.iter().any(|q| crate::passage::fold(w).to_lowercase().contains(q.as_str()));
+    // The stretch with most of the words in it.
+    let hit: Vec<usize> = words.iter().map(|w| has(w) as usize).collect();
+    let from = (0..=words.len() - 60).max_by_key(|&i| (hit[i..i + 60].iter().sum::<usize>(), std::cmp::Reverse(i))).unwrap_or(0);
+    let first = (from..from + 60).find(|&i| hit[i] > 0).unwrap_or(from);
+    let from = first.saturating_sub(20);
+    let to = (from + 80).min(words.len());
+    format!("{}{}{}", if from > 0 { "… " } else { "" }, words[from..to].join(" "), if to < words.len() { " …" } else { "" })
 }
 
 /// The element holding a page's main content, or the whole document.
@@ -638,6 +820,7 @@ mod tests {
             "# Hi **there**\n\nOne [two](https://x.test/b), *three*.\n\n- a\n  - b\n- c\n\n3. x\n\n```\n  k\n  v\n```\n"
         );
         assert_eq!(md("<table><tr><th>A<th>B<tr><td>1<td>2|3</table>"), "| A | B |\n| --- | --- |\n| 1 | 2\\|3 |\n");
+        assert_eq!(md("<p>10<sup>20</sup> in 2020<sup> 1 </sup>or the 5<sup>th</sup>"), "10^20 in 2020^1 or the 5th\n");
     }
 
     #[test]
@@ -649,6 +832,25 @@ mod tests {
         for want in ["[1 textbox \"Email\" = \"me\"]", "[2 checkbox \"Agree\" checked]", "[3 select \"Size\" = \"M\"; options: S | M]", "[4 button \"Go\" disabled]", "[5 link \"Home\"]"] {
             assert!(s.contains(want), "{want} in {s}");
         }
+    }
+
+    #[test]
+    fn tables_as_rows() {
+        let d = Dom::parse("<h2>Sales</h2><table><caption>By year</caption><tr><th rowspan=2>Shop<th colspan=2>2025<tr><th>Plan<th>Real<tr><td rowspan=2>Oslo<td>1<td>2<sup>3</sup><tr><td>4<td>5</table>
+            <table><tr><td>a<td>b<tr><td>c<td>d</table><div hidden><table><tr><th>x<tr><td>y</table></div>");
+        let t = serde_json::to_value(tables(&d)).unwrap();
+        assert_eq!(t, serde_json::json!([
+            {"caption": "By year", "section": "Sales", "columns": ["Shop", "2025 / Plan", "2025 / Real"], "rows": [["Oslo", "1", "2^3"], ["Oslo", "4", "5"]]},
+            {"section": "Sales", "rows": [["a", "b"], ["c", "d"]]}
+        ]));
+    }
+
+    #[test]
+    fn finds_words_on_a_page() {
+        let page = "# Shop\nWelcome\n## Returns\nSend it back.\nRefunds take 5 days.\nKeep the box.\n## Contact\nCall us";
+        assert_eq!(find(page, "refunds DAYS"), "## Returns\nSend it back.\nRefunds take 5 days.\nKeep the box.\n");
+        assert!(find(page, "refunds days weekend").starts_with("no line has all of these words"));
+        assert!(find(page, "giraffe").starts_with("nothing"));
     }
 
     #[test]
