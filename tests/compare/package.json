@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Places the same order with Netrai and with Chrome, and compares what it costs",
+  "scripts": { "start": "node order.js" },
+  "dependencies": { "@playwright/mcp": "0.0.88", "gpt-tokenizer": "4.1.2" }
+}
