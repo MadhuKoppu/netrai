@@ -8,7 +8,7 @@ repository = "https://github.com/MadhuKoppu/netrai"
 keywords = ["browser", "headless", "ai", "agents", "mcp"]
 categories = ["command-line-utilities", "web-programming"]
 readme = "README.md"
-exclude = [".github", "tests", "packaging", "deny.toml", ".gitattributes"]
+exclude = [".github", "docs", "tests", "packaging", "deny.toml", ".gitattributes"]
 
 [dependencies]
 anyrender = "0.16"
