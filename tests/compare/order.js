@@ -1,6 +1,7 @@
 // Places one order on a practice store, start to finish, and compares what it costs:
 //
 //   mcp     Netrai's own MCP server, and Playwright MCP driving the Chrome on this computer
+//           (steps is Netrai again, with several steps in each call)
 //   script  one Playwright script, connected to Netrai and to the same Chrome
 //
 //   npm ci && node order.js path/to/netrai [runs]
@@ -73,8 +74,10 @@ class Server {
 }
 
 /// The number Netrai gave a control, from the newest reply that shows it.
+const numbers = s => label => { for (const text of s.read.toReversed()) { const m = new RegExp(`^(?!-).*?\\[(\\d+) \\w+ "${label}`, 'm').exec(text); if (m) return +m[1]; } throw new Error(`no ${label}`); };
+
 async function withNetrai(s) {
-  const ref = label => { for (const text of s.read.toReversed()) { const m = new RegExp(`^(?!-).*?\\[(\\d+) \\w+ "${label}`, 'm').exec(text); if (m) return +m[1]; } throw new Error(`no ${label}`); };
+  const ref = numbers(s);
   await s.use('open', { url: store });
   await s.use('fill', { ref: ref('Username'), value: 'standard_user' });
   await s.use('fill', { ref: ref('Password'), value: 'secret_sauce' });
@@ -87,6 +90,16 @@ async function withNetrai(s) {
   await s.use('fill', { ref: ref('Zip'), value: '560001' });
   await s.use('click', { ref: ref('Continue') });
   return s.use('click', { ref: ref('Finish') });
+}
+
+/// The same order, but each new page is read once and then handled in one call.
+async function withSteps(s) {
+  const ref = numbers(s), take = (...steps) => s.use('do', { steps });
+  await s.use('open', { url: store });
+  await take('fill Username = standard_user', 'fill Password = secret_sauce', 'click Login');
+  await take(`click ${ref('Add to cart')}`, `click ${ref('Cart, empty')}`, 'click Checkout');
+  await take('fill First Name = Asha', 'fill Last Name = Rao', 'fill Zip = 560001', 'click Continue');
+  return take('click Finish');
 }
 
 /// Playwright MCP names a new page and leaves its content in a file, so an agent asks for it with
@@ -110,11 +123,11 @@ async function withPlaywright(s) {
 }
 
 async function mcp(which) {
-  const s = which === 'netrai' ? new Server(netrai, ['mcp']) : new Server(process.execPath, [path.join(path.dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js'),
+  const s = which !== 'chrome' ? new Server(netrai, ['mcp']) : new Server(process.execPath, [path.join(path.dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js'),
     '--headless', '--isolated', ...(chrome ? ['--executable-path', chrome] : ['--browser', 'chrome']), ...extra]);
   const from = performance.now();
   await s.start();
-  const last = await (which === 'netrai' ? withNetrai(s) : withPlaywright(s));
+  const last = await { netrai: withNetrai, steps: withSteps, chrome: withPlaywright }[which](s);
   const seconds = (performance.now() - from) / 1000;
   if (!last.includes(done)) throw new Error('the order was not confirmed');
   const used = memory(s.process.pid);
@@ -152,8 +165,8 @@ async function script(which) {
 const middle = values => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 const result = { date: new Date().toISOString().slice(0, 10), runs: +runs, computer: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.version()}`, node: process.version, netrai: execFileSync(netrai, ['--version'], { encoding: 'utf8' }).trim(), playwright_mcp: require('@playwright/mcp/package.json').version };
 for (const [name, order] of Object.entries({ mcp, script })) {
-  const all = { netrai: [], chrome: [] };
-  for (let i = 0; i < runs; i++) for (const which of i % 2 ? ['chrome', 'netrai'] : ['netrai', 'chrome']) all[which].push(await order(which));
+  const all = order === mcp ? { netrai: [], steps: [], chrome: [] } : { netrai: [], chrome: [] }, turns = Object.keys(all);
+  for (let i = 0; i < runs; i++) for (const which of i % 2 ? turns.toReversed() : turns) all[which].push(await order(which));
   result[name] = Object.fromEntries(Object.entries(all).map(([which, rows]) => [which, {
     ...Object.fromEntries(Object.entries(rows[0]).map(([k, v]) => [k, typeof v === 'number' ? +middle(rows.map(r => r[k])).toFixed(2) : v])),
     all_seconds: rows.map(r => +r.seconds.toFixed(2)) }]));
