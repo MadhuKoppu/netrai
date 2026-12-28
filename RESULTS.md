@@ -118,18 +118,20 @@ Wikipedia, Hacker News and example.com were drawn by Netrai and by Chrome and co
 
 ## One order, next to Chrome
 
-The same backpack order on Sauce Demo, placed through MCP the way an AI assistant would do it: by Netrai's own MCP server, and by Playwright MCP 0.0.88 at its default settings, driving Chrome 159. Checked on 27 December 2026 with version 0.2.1 on a Windows 11 laptop (Core i5-8265U, 8 GB). Median of nine runs each. The steps are fixed, so no AI model's thinking time is counted. The script is in [tests/compare](tests/compare).
+The same backpack order on Sauce Demo, placed through MCP the way an AI assistant would do it: by Netrai's own MCP server, and by Playwright MCP 0.0.88 at its default settings, driving Chrome 159. Checked on 28 December 2026 with version 0.3.0 on a Windows 11 laptop (Core i5-8265U, 8 GB). Median of nine runs each. The steps are fixed, so no AI model's thinking time is counted. The script is in [tests/compare](tests/compare).
 
 | | Netrai | Chrome with Playwright MCP |
 | --- | --- | --- |
-| Time, from starting the server to the confirmed order | 1.1 s | 7.4 s |
-| Memory held at that point, as Task Manager counts it | 15 MB | 257 MB, 72 MB of it Playwright MCP |
-| Text to read: the list of tools and every reply | 2,784 tokens | 9,514 tokens |
+| Time, from starting the server to the confirmed order | 1.2 s | 7.5 s |
+| Memory held at that point, as Task Manager counts it | 15 MB | 258 MB, 72 MB of it Playwright MCP |
+| Text to read: the list of tools and every reply | 2,976 tokens | 9,514 tokens |
 | Calls | 12 | 15 |
 
-- Playwright MCP waits at least half a second after each click unless told otherwise. That is 3 or more of its 7.4 seconds.
-- With one plain Playwright script on both browsers, the order took 1.5 s in Netrai and 2.4 s in Chrome. On a faster Linux machine Chrome was the quicker one.
+- With several steps sent together, Netrai placed the same order in 5 calls, with 2,657 tokens to read, in 1.3 s.
+- Playwright MCP waits at least half a second after each click unless told otherwise. That is 3 or more of its 7.5 seconds.
+- With one plain Playwright script on both browsers, the order took 1.4 s in Netrai and 2.3 s in Chrome. On a faster Linux machine Chrome was the quicker one.
 - The laptop had about 1 GB of memory free, which can make programs hold less than they otherwise would.
+- Times depend on how busy the computer is. In an earlier run with 0.3 GB of memory free, the order took 2.3 s and 10.7 s.
 - This is one order on one site.
 
 ## Speed and memory next to Chrome
@@ -143,10 +145,7 @@ The demo shop in [examples/shop.html](examples/shop.html), from a local server, 
 
 Proving a quote draws the page, and took 0.06 s and 36 MB.
 
-An earlier build without the drawing code, on four small framework apps:
-
-
-Five runs each on a local server, starting a new process every time.
+An earlier build without the drawing code, on four small framework apps. Five runs each on a local server, starting a new process every time.
 
 | | Median time | Median peak memory |
 | --- | --- | --- |

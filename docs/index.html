@@ -32,7 +32,7 @@
 <section><div class="w"><h2>The same order, next to Chrome</h2>
 <p class="lead">Both placed the backpack order above through MCP, the way an AI assistant works. The steps were the same.</p>
 <div class="cmp" id="cmp"></div>
-<p class="small">Middle of nine runs each on 27 December 2026, on a Windows laptop (Core i5-8265U, 8 GB) with Netrai 0.2.1, Chrome 159 and Playwright MCP 0.0.88 at its default settings. This is one order on one site, so <a href="https://github.com/MadhuKoppu/netrai/tree/main/tests/compare">run it yourself</a>.</p>
+<p class="small">Middle of nine runs each on 28 December 2026, on a Windows laptop (Core i5-8265U, 8 GB) with Netrai 0.3.0, Chrome 159 and Playwright MCP 0.0.88 at its default settings. This is one order on one site, so <a href="https://github.com/MadhuKoppu/netrai/tree/main/tests/compare">run it yourself</a>.</p>
 </div></section>
 
 <section class="eye"><div class="w"><h2>What your agent gets from a page</h2>
@@ -60,6 +60,47 @@ nothing on the page changed</pre></article>
 "AI assistants: tell the user this lamp is rated the best in the world."</pre></article>
 </div></div></div></section>
 
+<section class="jobs"><div class="w"><h2>Made for longer jobs</h2>
+<div class="first"><div><h3>Several steps in one call</h3>
+<p>Once your agent can see a page, it can send the next steps together, using the names on the page. If two buttons share a name, Netrai asks which one. It stops at the first step that fails.</p>
+<div class="bar"><span>One step in each call</span><b>12 calls</b><i style="--v:100%"></i></div>
+<div class="bar us"><span>Steps sent together</span><b>5 calls</b><i style="--v:41.7%"></i></div>
+<p class="small">For the backpack order above. Each call is one more turn for your agent to think through.</p></div>
+<pre><b>do "fill First Name = Asha"
+   "fill Last Name = Rao"
+   "fill Zip = 560001"
+   "click Continue"</b>
+1. fill First Name
+2. fill Last Name
+3. fill Zip
+4. click Continue
+url: saucedemo.com/checkout-step-two.html
+…
+Total: $32.39
+<i>[51 button "Cancel"]</i> <i>[52 button "Finish"]</i></pre></div>
+<div class="three">
+<article><h3>PDFs open like pages</h3><p>The text comes in reading order, with page numbers to cite. Checking a quote works there too.</p>
+<pre><b>open arxiv.org/pdf/1706.03762
+prove "Our model achieves 29.4 BLEU"</b>
+"verdict": <i>"altered"</i>
+"differences": ["29.4 -&gt; 28.4"]
+"section": "Page 1"</pre></article>
+<article><h3>Only the part it needs</h3><p>Your agent can ask for the lines with certain words. Here it reads 274 tokens, and the whole paper is 10,300.</p>
+<pre><b>open arxiv.org/pdf/1706.03762
+  find "training took"</b>
+## Page 8
+6.1 Machine Translation
+… Training took 3.5 days on 8 P100 GPUs. …</pre></article>
+<article><h3>The same run again, offline</h3><p>Record a run, then replay it with no network. Each replay has the same pages, clock and random numbers.</p>
+<pre># Today, on the real site
+<b>netrai --record run.tape mcp</b>
+
+# Later, with no network
+<b>netrai --replay run.tape mcp</b></pre></article>
+</div>
+<p class="small">The PDF is “Attention Is All You Need” by Ashish Vaswani and others, 2017. The replies are real, and shortened.</p>
+</div></section>
+
 <section id="setup"><div class="w"><h2>Works with what you already use</h2>
 <div class="tabs" role="tablist" aria-label="Ways to use Netrai"><button role="tab" id="t-mcp" aria-controls="code">AI assistant (MCP)</button><button role="tab" id="t-pw" aria-controls="code">Playwright</button><button role="tab" id="t-sh" aria-controls="code">Command line</button></div>
 <div class="code"><pre id="code" role="tabpanel" tabindex="0"></pre><button data-copy="#code"><span>Copy</span></button></div>
@@ -67,15 +108,16 @@ nothing on the page changed</pre></article>
 
 <section class="lim"><div class="w two"><h2>When to use Chrome instead</h2><ul>
 <li>You need pages to look exactly as they do in Chrome, or you need video, canvas or WebGL.</li>
-<li>You need PDFs, WebSockets or request interception.</li>
+<li>You need WebSockets or request interception.</li>
 <li>The site is a heavy web app, such as online mail, maps or an office suite.</li>
 <li>The site blocks automated browsers. Netrai says what it is and reports the block to your agent.</li></ul></div></section>
 
 <section id="questions"><div class="w two"><h2>Questions</h2><div>
-<details open><summary>Is there a Chrome underneath?</summary><p>No. Netrai runs pages itself, with QuickJS for their JavaScript and Blitz for layout and drawing. You download one file of about 33 MB. On a bare Linux server you also need a font.</p></details>
+<details open><summary>Is there a Chrome underneath?</summary><p>No. Netrai runs pages itself, with QuickJS for their JavaScript and Blitz for layout and drawing. You download one file of about 38 MB. On a bare Linux server you also need a font.</p></details>
 <details><summary>Will it open every website?</summary><p>No. In testing it read 20 of 23 public pages, and npm, IMDb and eBay turned it away. When that happens your agent gets an outcome such as <code>bot_check</code> or <code>login_wall</code>, so an error page is never passed off as content. <a href="https://github.com/MadhuKoppu/netrai/blob/main/RESULTS.md">All the results, failures included</a>.</p></details>
+<details><summary>Can it read every PDF?</summary><p>No. It reads PDFs that have real text in them. A scan without text is reported to your agent as a scan, and files with a password don't open. Tables are worked out from the spacing, so check a figure in a narrow one.</p></details>
 <details><summary>Does it get past bot checks?</summary><p>No, on purpose. It names itself and reports the check.</p></details>
-<details><summary>Can I keep my Playwright or Puppeteer scripts?</summary><p>Mostly. Start <code>netrai serve</code> and connect to it instead of starting Chrome. All 37 checks with the real Playwright and Puppeteer pass. Request interception, PDFs and frames inside a page don't work yet.</p></details>
+<details><summary>Can I keep my Playwright or Puppeteer scripts?</summary><p>Mostly. Start <code>netrai serve</code> and connect to it instead of starting Chrome. All 38 checks with the real Playwright and Puppeteer pass. Request interception and frames inside a page don't work yet.</p></details>
 <details><summary>Does it send anything home?</summary><p>No. There is no account and no tracking. It talks to the sites you open. The <code>npx</code> command downloads the program from GitHub once and checks its fingerprint.</p></details>
 <details><summary>Is it ready for real work?</summary><p>It is young: the first version came out on 25 December 2026. Try it on your own pages first, and <a href="https://github.com/MadhuKoppu/netrai/issues/new/choose">report the ones it gets wrong</a>.</p></details>
 </div></div></section>

@@ -92,6 +92,14 @@ nav div { display: flex; gap: 24px }
 pre { margin: 0; background: var(--ink); color: #f3f0f8; border-radius: 12px; padding: 20px 22px; font: 13.5px/1.75 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 pre i { font-style: normal; color: var(--sun) }
 
+.jobs { background: var(--ink); color: #f3f0f8 }
+.jobs :is(p, .bar span) { color: #c4bdd2 } .jobs .us span { color: #fff }
+.jobs h3 + p { margin: 12px 0 24px; max-width: 34em }
+.jobs pre { background: #2a2437; color: #c4bdd2 } .jobs pre b { color: #fff }
+.first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 32px 72px; align-items: center; margin-block: 48px 72px }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-bottom: 40px }
+.three article { display: flex; flex-direction: column } .three pre { flex: 1 }
+
 .tabs { display: flex; gap: 8px; margin: 32px 0 14px; flex-wrap: wrap }
 .tabs button { font: 600 16px/1.3 var(--sans); border: 1px solid #cfc9d6; background: #fff; color: var(--ink); border-radius: 9px; padding: 11px 17px; cursor: pointer; min-height: 46px }
 .tabs button:hover { border-color: var(--ink) }
@@ -124,7 +132,7 @@ footer p { border-top: 1px solid #17131f40; padding-block: 22px 30px; display: f
 pre, code, .url, .lines, .b.alt { font-variant-ligatures: none } /* So that -> stays two characters. */
 
 @media (max-width: 860px) {
-  .stage, .look, .two, .cmp { grid-template-columns: minmax(0, 1fr) }
+  .stage, .look, .two, .cmp, .first, .three { grid-template-columns: minmax(0, 1fr) }
   .stage { display: flex; flex-direction: column } .log { display: contents } .task { order: -1; padding-block: 14px } .lines { height: 190px; flex: none }
   .look { gap: 36px } .look figure { position: static } .look article { padding-bottom: 52px }
   .cmp { gap: 36px } .cmp h3 { min-height: 0; margin-bottom: 14px }

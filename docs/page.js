@@ -43,9 +43,9 @@ const $ = q => document.querySelector(q), $$ = q => [...document.querySelectorAl
 
 // The comparison with Chrome.
 $('#cmp').append(...[
-  ['17 times less memory', 14.68, 256.56, v => `${Math.round(v)} MB`, 'What each one held when the order was finished. Playwright MCP itself is 72 MB of the 257.'],
-  ['Less than a third of the text to read', 2784, 9514, v => `${v.toLocaleString('en')} tokens`, 'The list of tools and every reply, which is what your agent pays to read.'],
-  ['1.1 seconds instead of 7.4', 1.14, 7.37, v => `${v.toFixed(1)} s`, 'Playwright MCP waits at least half a second after each click unless you change that. With one plain Playwright script on both, Netrai took 1.5 seconds and Chrome 2.4. On a faster computer Chrome can win that one.'],
+  ['17 times less memory', 14.7, 258.05, v => `${Math.round(v)} MB`, 'What each one held when the order was finished. Playwright MCP itself is 72 MB of the 258.'],
+  ['Less than a third of the text to read', 2976, 9514, v => `${v.toLocaleString('en')} tokens`, 'The list of tools and every reply, which is what your agent pays to read.'],
+  ['1.2 seconds instead of 7.5', 1.18, 7.46, v => `${v.toFixed(1)} s`, 'Playwright MCP waits at least half a second after each click unless you change that. With one plain Playwright script on both, Netrai took 1.4 seconds and Chrome 2.3. On a faster computer Chrome can win that one.'],
 ].map(([title, us, them, unit, note]) => {
   const bar = (name, v, cls) => { const i = el('i'); i.style.setProperty('--v', v / them * 100 + '%'); return el('div', `bar ${cls}`, el('span', '', name), el('b', '', unit(v)), i); };
   return el('div', '', el('h3', '', title), bar('Netrai', us, 'us'), bar('Chrome + Playwright MCP', them, ''), el('p', 'small', note));
@@ -61,9 +61,9 @@ $('#cmp').append(...[
 // Setup.
 {
   const code = {
-    mcp: ['{\n  "mcpServers": {\n    "netrai": { "command": "npx", "args": ["-y", "netrai", "mcp"] }\n  }\n}', 'Paste this into your assistant\'s MCP settings. It gets tools to open pages, read, click, type, take pictures and check quotes. On Windows, some assistants need "cmd" as the command and "/c", "npx" at the start of args.'],
+    mcp: ['{\n  "mcpServers": {\n    "netrai": { "command": "npx", "args": ["-y", "netrai", "mcp"] }\n  }\n}', 'Paste this into your assistant\'s MCP settings. It gets tools to open pages and PDFs, read, click, type, take several steps at once, take pictures and check quotes. On Windows, some assistants need "cmd" as the command and "/c", "npx" at the start of args.'],
     pw: ["// In one terminal: npx netrai serve\nimport { chromium } from 'playwright-core';\n\nconst browser = await chromium.connectOverCDP('http://127.0.0.1:9222');\nconst page = await browser.newPage();\nawait page.goto('https://news.ycombinator.com');", 'Change the line that starts Chrome and keep the rest of your script. Puppeteer connects the same way.'],
-    sh: ['# Read a page as clean text\nnpx netrai fetch https://news.ycombinator.com\n\n# Take a picture with every control numbered\nnpx netrai shot https://news.ycombinator.com --labels -o page.png\n\n# Check a quote\nnpx netrai prove https://news.ycombinator.com "Hacker News"', 'The npx command needs Node 18.17 or newer. You can also download one file and run it without Node.'],
+    sh: ['# Read a page as clean text\nnpx netrai fetch https://news.ycombinator.com\n\n# Fill in, click and sign in, all in one go\nnpx netrai do https://www.saucedemo.com "fill Username = standard_user" "fill Password = secret_sauce" "click Login"\n\n# Take a picture with every control numbered\nnpx netrai shot https://news.ycombinator.com --labels -o page.png\n\n# Check a quote\nnpx netrai prove https://news.ycombinator.com "Hacker News"', 'The npx command needs Node 18.17 or newer. You can also download one file and run it without Node.'],
   };
   const tabs = $$('.tabs button'), show = tab => {
     tabs.forEach(b => { b.setAttribute('aria-selected', b === tab); b.tabIndex = b === tab ? 0 : -1; });
