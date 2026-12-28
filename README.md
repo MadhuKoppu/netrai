@@ -38,11 +38,11 @@ One backpack order on a practice shop, placed through MCP the way an AI assistan
 
 | | Netrai | Chrome with Playwright MCP |
 | --- | --- | --- |
-| Memory | 15 MB | 254 MB |
+| Memory | 15 MB | 258 MB |
 | Text the agent has to read | 2,976 tokens | 9,514 tokens |
-| Time | 2.3 s | 10.7 s |
+| Time | 1.2 s | 7.5 s |
 
-Playwright MCP waits at least half a second after each click unless told otherwise, and that is a large part of its time. With one plain Playwright script on both, the order took 2.3 s in Netrai and 2.9 s in Chrome, and on a faster computer Chrome was quicker. [How this was measured](RESULTS.md#one-order-next-to-chrome).
+Playwright MCP waits at least half a second after each click unless told otherwise, and that is a large part of its time. With one plain Playwright script on both, the order took 1.4 s in Netrai and 2.3 s in Chrome, and on a faster computer Chrome was quicker. [How this was measured](RESULTS.md#one-order-next-to-chrome).
 
 ## Install
 

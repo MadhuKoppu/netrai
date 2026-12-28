@@ -43,9 +43,9 @@ const $ = q => document.querySelector(q), $$ = q => [...document.querySelectorAl
 
 // The comparison with Chrome.
 $('#cmp').append(...[
-  ['17 times less memory', 14.59, 253.57, v => `${Math.round(v)} MB`, 'What each one held when the order was finished. Playwright MCP itself is 70 MB of the 254.'],
+  ['17 times less memory', 14.7, 258.05, v => `${Math.round(v)} MB`, 'What each one held when the order was finished. Playwright MCP itself is 72 MB of the 258.'],
   ['Less than a third of the text to read', 2976, 9514, v => `${v.toLocaleString('en')} tokens`, 'The list of tools and every reply, which is what your agent pays to read.'],
-  ['2.3 seconds instead of 10.7', 2.26, 10.69, v => `${v.toFixed(1)} s`, 'Playwright MCP waits at least half a second after each click unless you change that. With one plain Playwright script on both, Netrai took 2.3 seconds and Chrome 2.9. On a faster computer Chrome can win that one.'],
+  ['1.2 seconds instead of 7.5', 1.18, 7.46, v => `${v.toFixed(1)} s`, 'Playwright MCP waits at least half a second after each click unless you change that. With one plain Playwright script on both, Netrai took 1.4 seconds and Chrome 2.3. On a faster computer Chrome can win that one.'],
 ].map(([title, us, them, unit, note]) => {
   const bar = (name, v, cls) => { const i = el('i'); i.style.setProperty('--v', v / them * 100 + '%'); return el('div', `bar ${cls}`, el('span', '', name), el('b', '', unit(v)), i); };
   return el('div', '', el('h3', '', title), bar('Netrai', us, 'us'), bar('Chrome + Playwright MCP', them, ''), el('p', 'small', note));

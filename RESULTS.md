@@ -122,15 +122,16 @@ The same backpack order on Sauce Demo, placed through MCP the way an AI assistan
 
 | | Netrai | Chrome with Playwright MCP |
 | --- | --- | --- |
-| Time, from starting the server to the confirmed order | 2.3 s | 10.7 s |
-| Memory held at that point, as Task Manager counts it | 15 MB | 254 MB, 70 MB of it Playwright MCP |
+| Time, from starting the server to the confirmed order | 1.2 s | 7.5 s |
+| Memory held at that point, as Task Manager counts it | 15 MB | 258 MB, 72 MB of it Playwright MCP |
 | Text to read: the list of tools and every reply | 2,976 tokens | 9,514 tokens |
 | Calls | 12 | 15 |
 
-- With several steps sent together, Netrai placed the same order in 5 calls, with 2,657 tokens to read, in 2.0 s.
-- Playwright MCP waits at least half a second after each click unless told otherwise. That is 3 or more of its 10.7 seconds.
-- With one plain Playwright script on both browsers, the order took 2.3 s in Netrai and 2.9 s in Chrome. On a faster Linux machine Chrome was the quicker one.
-- The laptop had about 0.3 GB of memory free, which can make programs hold less than they otherwise would.
+- With several steps sent together, Netrai placed the same order in 5 calls, with 2,657 tokens to read, in 1.3 s.
+- Playwright MCP waits at least half a second after each click unless told otherwise. That is 3 or more of its 7.5 seconds.
+- With one plain Playwright script on both browsers, the order took 1.4 s in Netrai and 2.3 s in Chrome. On a faster Linux machine Chrome was the quicker one.
+- The laptop had about 1 GB of memory free, which can make programs hold less than they otherwise would.
+- Times depend on how busy the computer is. In an earlier run with 0.3 GB of memory free, the order took 2.3 s and 10.7 s.
 - This is one order on one site.
 
 ## Speed and memory next to Chrome
